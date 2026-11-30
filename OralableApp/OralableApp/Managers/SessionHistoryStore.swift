@@ -164,6 +164,14 @@ final class SessionHistoryStore: ObservableObject {
         persistProtocolASetupExport()
     }
 
+    /// Drop sleep calibration, Protocol A export, and the live hour buckets.
+    func eraseForAccountDeletion() {
+        temporalisSleepCalibration = nil
+        persistSleepCalibration()
+        clearProtocolASetupExport()
+        resetForDisconnect()
+    }
+
     /// EDF + sidecar for the latest Protocol A Setup pack, if still on disk.
     func protocolASetupShareURLs() -> [URL]? {
         guard let stamp = protocolASetupExport?.sessionTimestamp else { return nil }

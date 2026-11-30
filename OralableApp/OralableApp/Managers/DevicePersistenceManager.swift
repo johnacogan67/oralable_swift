@@ -42,6 +42,11 @@ class DevicePersistenceManager {
         }
     }
 
+    func forgetAllDevices() {
+        UserDefaults.standard.removeObject(forKey: rememberedDevicesKey)
+        Logger.shared.info("[DevicePersistenceManager] Forgot every remembered device")
+    }
+
     func forgetDevice(id: String) {
         var devices = getRememberedDevices()
         if let device = devices.first(where: { $0.id == id }) {

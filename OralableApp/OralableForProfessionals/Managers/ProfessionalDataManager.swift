@@ -738,16 +738,13 @@ class ProfessionalDataManager: ObservableObject {
         let query = CKQuery(recordType: recordType, predicate: predicate)
 
         do {
-            let (matchResults, _) = try await publicDatabase.records(matching: query)
-
             var recordIDsToDelete: [CKRecord.ID] = []
-            for (recordID, result) in matchResults {
-                switch result {
-                case .success:
-                    recordIDsToDelete.append(recordID)
-                case .failure(let error):
-                    Logger.shared.warning("[ProfessionalDataManager] Error fetching \(recordType) record: \(error)")
-                }
+            var (matchResults, cursor) = try await publicDatabase.records(matching: query)
+            appendRecordIDs(from: matchResults, recordType: recordType, into: &recordIDsToDelete)
+            while let current = cursor {
+                let page = try await publicDatabase.records(continuingMatchFrom: current)
+                appendRecordIDs(from: page.matchResults, recordType: recordType, into: &recordIDsToDelete)
+                cursor = page.queryCursor
             }
 
             if !recordIDsToDelete.isEmpty {
@@ -769,6 +766,21 @@ class ProfessionalDataManager: ObservableObject {
                 Logger.shared.info("[ProfessionalDataManager] Record type \(recordType) doesn't exist - nothing to delete")
             } else {
                 throw error
+            }
+        }
+    }
+
+    private func appendRecordIDs<Failure: Error>(
+        from matchResults: [(CKRecord.ID, Result<CKRecord, Failure>)],
+        recordType: String,
+        into recordIDs: inout [CKRecord.ID]
+    ) {
+        for (recordID, result) in matchResults {
+            switch result {
+            case .success:
+                recordIDs.append(recordID)
+            case .failure(let error):
+                Logger.shared.warning("[ProfessionalDataManager] Error fetching \(recordType) record: \(error)")
             }
         }
     }

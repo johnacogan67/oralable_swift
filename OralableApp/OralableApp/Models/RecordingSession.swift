@@ -431,6 +431,27 @@ class RecordingSessionManager: ObservableObject {
         return filePath
     }
 
+    /// Drop every session file and the metadata list. Account deletion calls this
+    /// so the next Apple ID on this phone does not inherit the previous nights.
+    func eraseAllLocalSessions() {
+        sessionDataBuffer.removeAll()
+        for session in sessions {
+            if let filePath = session.dataFilePath {
+                try? fileManager.removeItem(at: filePath)
+            }
+        }
+        if let filePath = currentSession?.dataFilePath {
+            try? fileManager.removeItem(at: filePath)
+        }
+        currentSession = nil
+        sessions = []
+        try? fileManager.removeItem(at: sessionsFileURL)
+        let sessionsFolder = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("RecordingSessions", isDirectory: true)
+        try? fileManager.removeItem(at: sessionsFolder)
+        Logger.shared.info("[RecordingSessionManager] Erased local sessions for account deletion")
+    }
+
     /// Delete a recording session and its data file
     func deleteSession(_ session: RecordingSession) {
         // Delete data file if it exists

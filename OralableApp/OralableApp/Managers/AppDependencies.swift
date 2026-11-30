@@ -114,6 +114,30 @@ final class AppDependencies: ObservableObject {
         Logger.shared.info("[AppDependencies] Initialized with automatic recording support")
     }
 
+    /// Remove this phone's wellness recordings after CloudKit deletion succeeds.
+    /// The next Apple ID must not open the previous nights or reconnect the previous clip.
+    func eraseLocalAccountData(firstLaunch: FirstLaunchManager) async {
+        deviceManager.stopScanning()
+        DevicePersistenceManager.shared.forgetAllDevices()
+        await deviceManager.disconnectAllAndWait()
+        deviceManager.cancelAllReconnections()
+        deviceManager.autoReconnectInFlight = false
+        await deviceManagerAdapter.eraseForAccountDeletion()
+        sensorDataStore.clearHistory()
+        sessionHistoryStore.eraseForAccountDeletion()
+        recordingSessionManager.eraseAllLocalSessions()
+        historicalDataManager.clearAllMetrics()
+        deviceManager.clearCachedMAMIdentity()
+        _ = await deviceManager.unifiedSensorDataBuffer.removeAllCopying()
+        firstLaunch.resetAfterAccountDeletion()
+        AccountLocalDataWiper.forCurrentProcess().wipe()
+        // A disconnect callback can spill one more CSV after the first wipe.
+        sensorDataProcessor.discardStoredSamples()
+        recordingSessionManager.eraseAllLocalSessions()
+        AccountLocalDataWiper.forCurrentProcess().wipe()
+        Logger.shared.info("[AppDependencies] Local account data erased")
+    }
+
     // MARK: - Factory Methods
 
     /// Returns the single DashboardViewModel instance.

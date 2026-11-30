@@ -89,6 +89,13 @@ class SensorDataProcessor: ObservableObject {
         sensorDataHistory.removeAll()
     }
 
+    /// Drop RAM samples without writing a flush CSV.
+    func discardStoredSamples() {
+        calibrationCaptureOralable.removeAll()
+        isCalibrationWindowActive = false
+        clearHistory()
+    }
+
     /// Populate history with external data (e.g. mock data)
     func populateHistory(with data: [SensorData]) {
         sensorDataHistory.append(contentsOf: data)

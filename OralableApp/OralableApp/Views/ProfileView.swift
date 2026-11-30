@@ -22,6 +22,8 @@ struct ProfileView: View {
     @EnvironmentObject var authManager: AuthenticationManager
     @EnvironmentObject var designSystem: DesignSystem
     @EnvironmentObject var sharedDataManager: SharedDataManager
+    @EnvironmentObject var dependencies: AppDependencies
+    @EnvironmentObject var firstLaunchManager: FirstLaunchManager
     @Environment(\.dismiss) var dismiss
 
     @State private var showingPrivacyPolicy = false
@@ -134,10 +136,12 @@ struct ProfileView: View {
 
         Task {
             do {
-                // Delete CloudKit data first
+                // Delete CloudKit data first, while the Apple ID is still signed in.
                 try await sharedDataManager.deleteAllUserData()
 
-                // Delete local data and sign out
+                // Then the nights, flush files, and remembered clip on this phone.
+                await dependencies.eraseLocalAccountData(firstLaunch: firstLaunchManager)
+
                 await authManager.deleteAccount()
 
                 await MainActor.run {
