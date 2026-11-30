@@ -47,6 +47,7 @@ struct DashboardView: View {
     @EnvironmentObject var appStateManager: AppStateManager
     @EnvironmentObject var dashboardViewModel: DashboardViewModel
     @EnvironmentObject var recordingSessionManager: RecordingSessionManager
+    @EnvironmentObject var firstLaunchManager: FirstLaunchManager
     @ObservedObject private var featureFlags = FeatureFlags.shared
 
     /// When true, Temporalis TFI + HOI chart are omitted (shown in the Health summary strip instead).
@@ -413,6 +414,9 @@ struct DashboardView: View {
                     .environmentObject(designSystem)
                     .environmentObject(dependencies.authenticationManager)
                     .environmentObject(dependencies.subscriptionManager)
+                    .environmentObject(dependencies)
+                    .environmentObject(dependencies.sharedDataManager)
+                    .environmentObject(firstLaunchManager)
             }
             .sheet(isPresented: $showingDualProtocolA) {
                 DualProtocolASessionView()
@@ -650,5 +654,6 @@ struct DashboardView_Previews: PreviewProvider {
         return DashboardView()
             .withDependencies(dependencies)
             .environmentObject(designSystem)
+            .environmentObject(FirstLaunchManager())
     }
 }
