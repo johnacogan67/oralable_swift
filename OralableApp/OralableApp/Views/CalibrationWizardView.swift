@@ -9,6 +9,32 @@ import SwiftUI
 import OralableCore
 import UIKit
 
+/// Stops the 90-second calibration window.
+///
+/// The timer keeps running after the clip disconnects. Completion used to set
+/// `didComplete` and return without ending the capture when no primary device
+/// remained, and disappear then skipped the stop because the timer had already
+/// finished. Later overnight rows were copied into an uncapped buffer until
+/// the process died.
+enum CalibrationCaptureFinish {
+    /// Always ends the capture. Returns the window only when a primary device
+    /// is still connected so the caller can save it.
+    static func finish(
+        processor: SensorDataProcessor,
+        hasPrimaryDevice: Bool
+    ) -> [SensorData]? {
+        let samples = processor.endCalibrationOralableCapture()
+        guard hasPrimaryDevice else { return nil }
+        return samples
+    }
+
+    /// Leave the wizard after start must release the capture, including after
+    /// a timer that already completed.
+    static func shouldStopOnDisappear(hasStarted: Bool) -> Bool {
+        hasStarted
+    }
+}
+
 struct CalibrationWizardView: View {
     @EnvironmentObject var designSystem: DesignSystem
     @EnvironmentObject var sessionHistoryStore: SessionHistoryStore
@@ -123,7 +149,7 @@ struct CalibrationWizardView: View {
             }
             .onDisappear {
                 timerActive = false
-                if hasStarted, !didComplete {
+                if CalibrationCaptureFinish.shouldStopOnDisappear(hasStarted: hasStarted) {
                     _ = sensorDataProcessor.endCalibrationOralableCapture()
                 }
             }
@@ -236,13 +262,18 @@ struct CalibrationWizardView: View {
         guard !didComplete else { return }
         didComplete = true
         timerActive = false
-        guard let pid = deviceManager.primaryDevice?.peripheralIdentifier else {
+        let pid = deviceManager.primaryDevice?.peripheralIdentifier
+        let savedSamples = CalibrationCaptureFinish.finish(
+            processor: sensorDataProcessor,
+            hasPrimaryDevice: pid != nil
+        )
+        guard let pid, let savedSamples else {
             Logger.shared.warning("[CalibrationWizard] No primary device at completion; calibration not saved.")
             onFinished()
             return
         }
         let id = UUID()
-        let samples = sensorDataProcessor.endCalibrationOralableCapture().filter { $0.deviceType == .oralable }
+        let samples = savedSamples.filter { $0.deviceType == .oralable }
         var csvName: String?
         if !samples.isEmpty {
             let name = "temporalis_cal_\(id.uuidString).csv"
