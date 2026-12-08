@@ -918,10 +918,19 @@ final class ShareErrorTests: XCTestCase {
         XCTAssertEqual(error.errorDescription, "Professional not found")
     }
 
+    func testGuestCannotShareErrorDescription() {
+        let error = ShareError.guestCannotShare
+        XCTAssertEqual(
+            error.errorDescription,
+            "Sign in with Apple before sharing. Guest mode uses one id for every guest, so clinic charts would mix."
+        )
+    }
+
     func testShareErrorConformsToLocalizedError() {
         // Verify all cases conform to LocalizedError
         let errors: [ShareError] = [
             .notAuthenticated,
+            .guestCannotShare,
             .cloudKitError(NSError(domain: "test", code: 0)),
             .invalidShareCode,
             .shareCodeExpired,
@@ -1035,6 +1044,65 @@ final class SharedDataManagerStateTests: XCTestCase {
     }
 
     // MARK: - SyncSensorData Guard Tests
+
+    @MainActor
+    func testGuestHasNoCloudPatientID() {
+        XCTAssertNil(CloudPatientIdentity.cloudPatientID(from: nil))
+        XCTAssertNil(CloudPatientIdentity.cloudPatientID(from: ""))
+        XCTAssertNil(CloudPatientIdentity.cloudPatientID(from: "guest"))
+        XCTAssertFalse(CloudPatientIdentity.isSharedGuest("001234.abc"))
+        XCTAssertEqual(CloudPatientIdentity.cloudPatientID(from: "001234.abc"), "001234.abc")
+    }
+
+    @MainActor
+    func testCreateShareInvitationThrowsForGuest() async {
+        mockAuthManager.continueAsGuest()
+        XCTAssertEqual(mockAuthManager.userID, "guest")
+
+        do {
+            _ = try await sut.createShareInvitation()
+            XCTFail("Guest must not create a public share")
+        } catch let error as ShareError {
+            if case .guestCannotShare = error {
+                return
+            }
+            XCTFail("Expected guestCannotShare, got: \(error)")
+        } catch {
+            XCTFail("Expected ShareError, got: \(error)")
+        }
+    }
+
+    @MainActor
+    func testSyncSkipsGuestBeforeCloudKit() async {
+        mockAuthManager.continueAsGuest()
+
+        do {
+            try await sut.syncSensorDataToCloudKit()
+        } catch {
+            XCTFail("Guest sync should return before CloudKit, got: \(error)")
+        }
+        XCTAssertFalse(sut.isSyncing)
+    }
+
+    @MainActor
+    func testUploadRecordingSessionRejectsGuest() async {
+        mockAuthManager.continueAsGuest()
+        var session = RecordingSession(startTime: Date().addingTimeInterval(-60))
+        session.endTime = Date()
+        session.status = .completed
+
+        do {
+            try await sut.uploadRecordingSession(session)
+            XCTFail("Guest session must not upload")
+        } catch let error as ShareError {
+            if case .guestCannotShare = error {
+                return
+            }
+            XCTFail("Expected guestCannotShare, got: \(error)")
+        } catch {
+            XCTFail("Expected ShareError, got: \(error)")
+        }
+    }
 
     func testSyncSensorDataReturnsEarlyWhenNotAuthenticated() async {
         // Given - no userID set on auth manager
