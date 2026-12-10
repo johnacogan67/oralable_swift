@@ -494,6 +494,23 @@ extension DeviceManager {
         await device.stopDataCollection()
     }
 
+    /// Account deletion must finish the link drop before files are removed.
+    func disconnectAllAndWait() async {
+        stopScanning()
+        autoReconnectInFlight = false
+        let snapshot = connectedDevices
+        for deviceInfo in snapshot {
+            await disconnect(from: deviceInfo)
+        }
+        if DemoDataProvider.shared.isConnected {
+            DemoDataProvider.shared.disconnect()
+            DemoDataProvider.shared.resetDiscovery()
+            connectedDevices.removeAll { $0.type == .demo }
+            discoveredDevices.removeAll { $0.type == .demo }
+        }
+        cancelAllReconnections()
+    }
+
     func disconnectAll() {
         Logger.shared.info("[DeviceManager] Disconnecting all devices")
 

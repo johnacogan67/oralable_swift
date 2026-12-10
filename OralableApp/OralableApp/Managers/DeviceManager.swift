@@ -709,6 +709,19 @@ class DeviceManager: ObservableObject {
         }
     }
 
+    /// Forget the last clip id and firmware so the next account does not display them.
+    func clearCachedMAMIdentity() {
+        lastKnownMAMFirmwareVersion = nil
+        lastKnownMAMConnectedAt = nil
+        primaryFirmwareDeviceStatus = nil
+        primaryBatteryMillivolts = nil
+        primaryBatteryUsage = nil
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: LastKnownMAMKeys.firmware)
+        defaults.removeObject(forKey: LastKnownMAMKeys.connectedAt)
+        defaults.removeObject(forKey: LastKnownMAMKeys.deviceId)
+    }
+
     func persistLastKnownMAMFirmware(_ version: String) {
         let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }

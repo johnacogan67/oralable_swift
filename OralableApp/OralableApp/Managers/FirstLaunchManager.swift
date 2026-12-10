@@ -73,6 +73,20 @@ final class FirstLaunchManager: ObservableObject {
         Logger.shared.info("[FirstLaunchManager] Protocol A Setup completed — General Mode eligible")
     }
 
+    /// Next Apple ID starts from pair, not from the previous account's gates.
+    func resetAfterAccountDeletion() {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: Self.fitKey)
+        defaults.removeObject(forKey: Self.pairedKey)
+        defaults.removeObject(forKey: Self.trialKey)
+        defaults.removeObject(forKey: Self.protocolASetupKey)
+        hasCompletedFirstFit = false
+        hasPairedOralablePrimary = false
+        isTrialSetupMode = false
+        hasCompletedProtocolASetup = false
+        Logger.shared.info("[FirstLaunchManager] Gates cleared for account deletion")
+    }
+
     /// Desk / test reset of Protocol A gate only (does not unpair).
     func resetProtocolASetupForTesting() {
         UserDefaults.standard.set(false, forKey: Self.protocolASetupKey)

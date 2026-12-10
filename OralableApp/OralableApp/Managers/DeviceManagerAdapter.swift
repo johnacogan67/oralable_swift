@@ -357,6 +357,36 @@ final class DeviceManagerAdapter: ObservableObject, BLEManagerProtocol {
         localSensorDataHistory.removeAll()
         deviceStateDetector.reset()
     }
+
+    /// Zero live vitals and history so the next account does not see the last night.
+    func eraseForAccountDeletion() async {
+        clearHistory()
+        sensorDataProcessor.discardStoredSamples()
+        heartRate = 0
+        spO2 = 0
+        heartRateQuality = 0
+        heartRateVariabilityMs = nil
+        spO2Quality = 0
+        temperature = 0
+        batteryLevel = 0
+        accelX = 0
+        accelY = 0
+        accelZ = 0
+        ppgRedValue = 0
+        ppgIRValue = 0
+        ppgGreenValue = 0
+        emgValue = 0
+        emgActivityPercent = 0
+        emgSessionPeak = 1
+        isRecording = false
+        deviceState = nil
+        deviceName = "Unknown Device"
+        deviceUUID = nil
+        temporalisFatigueIndexPercent = 50
+        cumulativeSASHB = 0
+        latestTemporalisProbabilities = nil
+        await unifiedBiometricProcessor.reset()
+    }
     
     // MARK: - Data Access
     

@@ -654,16 +654,13 @@ class SharedDataManager: ObservableObject {
         let predicate = NSPredicate(format: "\(CloudKitContract.Field.patientID) == %@", patientID)
         let query = CKQuery(recordType: recordType, predicate: predicate)
 
-        let (matchResults, _) = try await publicDatabase.records(matching: query)
-
         var recordIDsToDelete: [CKRecord.ID] = []
-        for (recordID, result) in matchResults {
-            switch result {
-            case .success:
-                recordIDsToDelete.append(recordID)
-            case .failure(let error):
-                Logger.shared.warning("[SharedDataManager] Error fetching \(recordType) record: \(error)")
-            }
+        var (matchResults, cursor) = try await publicDatabase.records(matching: query)
+        appendRecordIDs(from: matchResults, recordType: recordType, into: &recordIDsToDelete)
+        while let current = cursor {
+            let page = try await publicDatabase.records(continuingMatchFrom: current)
+            appendRecordIDs(from: page.matchResults, recordType: recordType, into: &recordIDsToDelete)
+            cursor = page.queryCursor
         }
 
         if !recordIDsToDelete.isEmpty {
@@ -677,6 +674,21 @@ class SharedDataManager: ObservableObject {
             Logger.shared.info("[SharedDataManager] ✅ Deleted \(recordIDsToDelete.count) \(recordType) records")
         } else {
             Logger.shared.info("[SharedDataManager] No \(recordType) records found to delete")
+        }
+    }
+
+    private func appendRecordIDs<Failure: Error>(
+        from matchResults: [(CKRecord.ID, Result<CKRecord, Failure>)],
+        recordType: String,
+        into recordIDs: inout [CKRecord.ID]
+    ) {
+        for (recordID, result) in matchResults {
+            switch result {
+            case .success:
+                recordIDs.append(recordID)
+            case .failure(let error):
+                Logger.shared.warning("[SharedDataManager] Error fetching \(recordType) record: \(error)")
+            }
         }
     }
 }
