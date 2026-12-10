@@ -427,7 +427,7 @@ final class DeviceManagerAdapter: ObservableObject, BLEManagerProtocol {
 
     /// Aligns PPG triplets deterministically by sample time.
     /// Carries last known accel sample per PPG row.
-    nonisolated private static func biometricSampleArrays(from readings: [SensorReading]) -> (
+    nonisolated static func biometricSampleArrays(from readings: [SensorReading]) -> (
         ir: [Double], red: [Double], green: [Double], ax: [Double], ay: [Double], az: [Double]
     ) {
         let sorted = readings.sorted { $0.timestamp < $1.timestamp }
@@ -469,6 +469,11 @@ final class DeviceManagerAdapter: ObservableObject, BLEManagerProtocol {
             case .ppgRed, .ppgInfrared, .ppgGreen:
                 let key = ppgSampleKey(r)
                 if bucketKey != key {
+                    flushBucket()
+                    bucketKey = key
+                } else if bucket[r.sensorType] != nil {
+                    // Some firmware packets expose one packet counter for many samples.
+                    // Do not let later samples overwrite earlier complete triplets.
                     flushBucket()
                     bucketKey = key
                 }
@@ -555,6 +560,11 @@ final class DeviceManagerAdapter: ObservableObject, BLEManagerProtocol {
             case .ppgRed, .ppgInfrared, .ppgGreen:
                 let key = ppgSampleKey(r)
                 if bucketKey != key {
+                    flushBucket()
+                    bucketKey = key
+                } else if bucket[r.sensorType] != nil {
+                    // Packet-level frame counters repeat within one BLE notification.
+                    // Flush before replacing a sensor value so all PPG samples persist.
                     flushBucket()
                     bucketKey = key
                 }
