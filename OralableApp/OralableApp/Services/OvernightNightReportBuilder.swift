@@ -104,18 +104,18 @@ enum OvernightNightReportBuilder {
                 return SessionWindow(start: simulated.startTime, end: end, sessionFileURL: file)
             }
         }
+        let savedStart = currentSession?.startTime
+            ?? automaticSessionStart
+            ?? sessions.map(\.startTime).max()
         var start: Date = {
-            if let t = currentSession?.startTime { return t }
-            if let t = automaticSessionStart { return t }
-            if let last = sessions.max(by: { $0.startTime < $1.startTime }) {
-                return last.startTime
-            }
+            if let savedStart { return savedStart }
             if let first = liveHistory.first?.timestamp { return first }
             return Calendar.current.startOfDay(for: Date())
         }()
-        // After a restart there is no live session. A night that crossed midnight
-        // would otherwise start at today 00:00 and drop the evening flush.
-        if currentSession == nil && automaticSessionStart == nil {
+        // No saved session. A night that crossed midnight would otherwise start
+        // at today 00:00 and drop the evening flush. Do not move a saved start
+        // earlier: that pulls afternoon wear into the night score.
+        if savedStart == nil {
             let lookback = Date().addingTimeInterval(-18 * 3600)
             if start > lookback {
                 start = lookback

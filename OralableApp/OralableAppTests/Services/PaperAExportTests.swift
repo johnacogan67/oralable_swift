@@ -142,6 +142,56 @@ final class PaperAExportTests: XCTestCase {
         try? FileManager.default.removeItem(at: side)
     }
 
+    func testNightShareKeepsEarlierLaunchAndDropsThePreviousNight() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("seen-night-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let header = SeenSampleLog.header
+        let earlier = dir.appendingPathComponent("mam_seen_20261210_010000.csv")
+        let later = dir.appendingPathComponent("mam_seen_20261210_040000.csv")
+        let previous = dir.appendingPathComponent("mam_seen_20261209_070000.csv")
+        let other = dir.appendingPathComponent("notes.csv")
+        try Data((header + "ppg,2026-12-10T01:00:00.000Z,1,1,2,3,,,,,,,0\n").utf8).write(to: earlier)
+        try Data((header + "ppg,2026-12-10T04:00:00.000Z,2,4,5,6,,,,,,,0\n").utf8).write(to: later)
+        try Data((header + "ppg,2026-12-09T07:00:00.000Z,3,7,8,9,,,,,,,0\n").utf8).write(to: previous)
+        try Data("nope\n".utf8).write(to: other)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(-36 * 60 * 60)],
+            ofItemAtPath: previous.path
+        )
+
+        let urls = SeenSampleLog.nightFileURLs(
+            in: dir,
+            since: Date().addingTimeInterval(-SeenSampleLog.nightShareLookback)
+        )
+        XCTAssertEqual(
+            urls.map(\.lastPathComponent),
+            ["mam_seen_20261210_010000.csv", "mam_seen_20261210_040000.csv"]
+        )
+
+        let combined = dir.appendingPathComponent("combined.csv")
+        try SeenSampleLog.writeCombined(urls, to: combined)
+        let text = try String(contentsOf: combined, encoding: .utf8)
+        XCTAssertEqual(text.components(separatedBy: "kind,iso8601_timestamp").count - 1, 1)
+        XCTAssertTrue(text.contains(",1,2,3,"))
+        XCTAssertTrue(text.contains(",4,5,6,"))
+        XCTAssertFalse(text.contains(",7,8,9,"))
+    }
+
+    func testSavedNightStartIsNotPulledBackEighteenHours() {
+        let nightStart = Date().addingTimeInterval(-8 * 3600)
+        let session = RecordingSession(startTime: nightStart, status: .completed)
+        let window = OvernightNightReportBuilder.resolveSessionWindow(
+            currentSession: nil,
+            automaticSessionStart: nil,
+            sessions: [session],
+            liveHistory: []
+        )
+        XCTAssertEqual(window.start.timeIntervalSince1970, nightStart.timeIntervalSince1970, accuracy: 0.001)
+    }
+
     func testPaperACuesMatchTheNovemberScript() {
         XCTAssertEqual(PaperACues.sessionDurationSeconds, 300)
         XCTAssertEqual(PaperACues.cue(at: 60).text, "FIVE sync taps — firm, rhythmic taps on housing")
