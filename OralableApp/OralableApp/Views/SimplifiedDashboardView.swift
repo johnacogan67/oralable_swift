@@ -103,13 +103,27 @@ struct SimplifiedDashboardView: View {
             overnightReport = nil
             return
         }
-        overnightReport = OvernightNightReportBuilder.build(
+        let request = OvernightNightReportBuilder.capture(
             recordingSessionManager: dependencies.recordingSessionManager,
             automaticSessionStart: deviceManager.automaticRecordingSession?.sessionStartTime,
             liveHistory: dependencies.sensorDataProcessor.sensorDataHistory,
             sessionHistoryStore: dependencies.sessionHistoryStore,
             tfiPercent: deviceManagerAdapter.temporalisFatigueIndexPercent
         )
+        Task {
+            overnightReport = await OvernightNightReportBuilder.buildCached(request)
+        }
+    }
+
+    /// Chip label when GATT `3A0FF005` has been read. Otherwise the advertised name.
+    private var connectedPodTitle: String {
+        let advertised = DeviceType.patientDisplayName(viewModel.deviceName)
+        if advertised.hasPrefix("MAM-") { return advertised }
+        if let id = deviceManager.primaryMAMDeviceId(),
+           let pod = DeviceType.podLabel(decimalId: id) {
+            return pod
+        }
+        return advertised.isEmpty ? "MAM" : advertised
     }
 
     // MARK: - Top Bar
@@ -118,7 +132,7 @@ struct SimplifiedDashboardView: View {
         HStack {
             // Device name or connection status
             if viewModel.isConnected {
-                Text(viewModel.deviceName)
+                Text(connectedPodTitle)
                     .font(designSystem.typography.labelMedium)
                     .foregroundColor(designSystem.colors.textPrimary)
             } else {

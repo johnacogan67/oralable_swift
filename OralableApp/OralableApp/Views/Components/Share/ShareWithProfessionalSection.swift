@@ -33,11 +33,7 @@ struct ShareWithProfessionalSection: View {
 
             // Generate Share Code Button
             Button(action: {
-                if subscriptionManager.currentTier == .basic && sharedDataManager.sharedProfessionals.count >= 1 {
-                    showUpgradePrompt = true
-                } else {
-                    generateShareCode()
-                }
+                generateShareCode()
             }) {
                 HStack {
                     Image(systemName: "qrcode")
@@ -90,16 +86,6 @@ struct ShareWithProfessionalSection: View {
                 }
             }
 
-            // Tier limitation message
-            if subscriptionManager.currentTier == .basic {
-                HStack(spacing: designSystem.spacing.sm) {
-                    Image(systemName: "info.circle")
-                    Text("Basic tier: Share with 1 professional")
-                        .font(designSystem.typography.caption)
-                }
-                .foregroundColor(designSystem.colors.textSecondary)
-                .padding(.top, designSystem.spacing.sm)
-            }
         }
         .padding(designSystem.spacing.md)
         .background(designSystem.colors.backgroundPrimary)

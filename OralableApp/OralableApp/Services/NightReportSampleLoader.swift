@@ -32,6 +32,27 @@ enum NightReportSampleLoader {
             }
         }
 
+        // 1b) Seen-sample files. Used when the flush CSVs are missing after a restart.
+        if samples.count < 10 {
+            let seenStart = sessionStart
+            let seenEnd = sessionEnd
+            for row in SeenSampleArchive.loadAlignedSamples() where row.time >= seenStart && row.time <= seenEnd {
+                samples.append(
+                    NightReportSample(
+                        timestamp: row.time,
+                        ir: row.ir,
+                        accelX: row.ax,
+                        accelY: row.ay,
+                        accelZ: row.az,
+                        spo2: .nan,
+                        temperature: .nan,
+                        heartRateBpm: .nan,
+                        hrvMs: .nan
+                    )
+                )
+            }
+        }
+
         // 2) Live RAM history
         for s in liveHistory where s.timestamp >= sessionStart && s.timestamp <= sessionEnd {
             samples.append(NightReportSample(sensor: s))
@@ -48,6 +69,58 @@ enum NightReportSampleLoader {
 
         samples.sort { $0.timestamp < $1.timestamp }
         return dedupe(samples)
+    }
+
+    /// Flush files come from the shared cache. Live tail and the session file are still applied here.
+    static func loadUsingCache(
+        sessionStart: Date,
+        sessionEnd: Date,
+        liveHistory: [SensorData],
+        sessionFileURL: URL? = nil
+    ) async -> [NightReportSample] {
+        var samples = await FlushCSVCache.shared.rows(from: sessionStart, through: sessionEnd).map(nightSample(from:))
+        if samples.count < 10 {
+            for row in SeenSampleArchive.loadAlignedSamples() where row.time >= sessionStart && row.time <= sessionEnd {
+                samples.append(
+                    NightReportSample(
+                        timestamp: row.time,
+                        ir: row.ir,
+                        accelX: row.ax,
+                        accelY: row.ay,
+                        accelZ: row.az,
+                        spo2: .nan,
+                        temperature: .nan,
+                        heartRateBpm: .nan,
+                        hrvMs: .nan
+                    )
+                )
+            }
+        }
+        for sample in liveHistory where sample.timestamp >= sessionStart && sample.timestamp <= sessionEnd {
+            samples.append(NightReportSample(sensor: sample))
+        }
+        if let sessionFileURL {
+            samples.append(contentsOf: parseResearchCSV(at: sessionFileURL, start: sessionStart, end: sessionEnd))
+            if samples.isEmpty {
+                samples.append(contentsOf: parseLooseSessionCSV(at: sessionFileURL, start: sessionStart, end: sessionEnd))
+            }
+        }
+        samples.sort { $0.timestamp < $1.timestamp }
+        return dedupe(samples)
+    }
+
+    private static func nightSample(from row: FlushCSVRow) -> NightReportSample {
+        NightReportSample(
+            timestamp: row.time,
+            ir: row.ir.isFinite ? row.ir : 0,
+            accelX: row.ax.isFinite ? row.ax : 0,
+            accelY: row.ay.isFinite ? row.ay : 0,
+            accelZ: row.az.isFinite ? row.az : 0,
+            spo2: row.spo2,
+            temperature: row.temperature,
+            heartRateBpm: row.heartRate,
+            hrvMs: row.hrv
+        )
     }
 
     // MARK: - Parsers
@@ -80,18 +153,12 @@ enum NightReportSampleLoader {
             ?? map["temp"]
             ?? map["temperature_c"]
 
-        let fmtFrac = ISO8601DateFormatter()
-        fmtFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let fmt = ISO8601DateFormatter()
-        fmt.formatOptions = [.withInternetDateTime]
-
         var out: [NightReportSample] = []
         out.reserveCapacity(lines.count - 1)
         for line in lines.dropFirst() {
             let cols = splitCSV(line)
             guard tsIdx < cols.count, irIdx < cols.count else { continue }
-            let tsStr = cols[tsIdx]
-            guard let ts = fmtFrac.date(from: tsStr) ?? fmt.date(from: tsStr) else { continue }
+            guard let ts = FlushTimestamp.parse(Substring(cols[tsIdx])) else { continue }
             if ts < start || ts > end { continue }
             let ir = Double(cols[irIdx]) ?? 0
             let ax = axIdx.flatMap { $0 < cols.count ? Double(cols[$0]) : nil } ?? 0
@@ -129,16 +196,11 @@ enum NightReportSampleLoader {
         let irKey = ["ir", "ppg_ir", "infrared", "ambient_ir_raw"].first { map[$0] != nil }
         guard let tsKey, let irKey, let tsIdx = map[tsKey], let irIdx = map[irKey] else { return [] }
 
-        let fmtFrac = ISO8601DateFormatter()
-        fmtFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let fmt = ISO8601DateFormatter()
-        fmt.formatOptions = [.withInternetDateTime]
-
         var out: [NightReportSample] = []
         for line in lines.dropFirst() {
             let cols = splitCSV(line)
             guard tsIdx < cols.count, irIdx < cols.count else { continue }
-            guard let ts = fmtFrac.date(from: cols[tsIdx]) ?? fmt.date(from: cols[tsIdx]) else { continue }
+            guard let ts = FlushTimestamp.parse(Substring(cols[tsIdx])) else { continue }
             if ts < start || ts > end { continue }
             let tempRaw = map["temp_c"].flatMap { $0 < cols.count ? Double(cols[$0]) : nil }
                 ?? map["temp_celsius"].flatMap { $0 < cols.count ? Double(cols[$0]) : nil }

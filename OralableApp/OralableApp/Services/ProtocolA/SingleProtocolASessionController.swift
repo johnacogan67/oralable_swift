@@ -57,7 +57,9 @@ final class SingleProtocolASessionController: ObservableObject {
     private var savedThrottle: Bool = true
     private var sessionStamp: String = ""
 
-    private let gate = CouplingGate(requireAcc: true)
+    private var gate = CouplingGate(requireAcc: true)
+    /// True after attach. The dashboard and this controller share one gate, fed by the live batch.
+    private var usesSharedGate = false
     private var lastAccX: Double?
     private var lastAccY: Double?
     private var lastAccZ: Double?
@@ -68,6 +70,8 @@ final class SingleProtocolASessionController: ObservableObject {
 
     func attach(deviceManager: DeviceManager) {
         self.deviceManager = deviceManager
+        self.gate = deviceManager.beaconSeatGate
+        self.usesSharedGate = true
         cancellables.removeAll()
 
         deviceManager.$connectedDevices
@@ -147,6 +151,12 @@ final class SingleProtocolASessionController: ObservableObject {
         clockStarted = false
         phase = .cancelled
         statusMessage = "Cancelled."
+    }
+
+    /// Protocol A forces Worn. Put Automatic back so a full cell on the case can show the charge light.
+    func releaseWornPlacement() {
+        FeatureFlags.shared.devicePlacementMode = .auto
+        deviceManager?.applyFirmwarePlacementMode(.auto, force: true)
     }
 
     func resetToIdle() {
@@ -253,18 +263,18 @@ final class SingleProtocolASessionController: ObservableObject {
         cueStartedAt = Date()
         clockStarted = true
         deskSince = nil
-        let cue = DualProtocolACues.cue(at: 0)
+        let cue = PaperACues.cue(at: 0)
         phase = .running(elapsed: 0, cue: cue)
-        statusMessage = "Protocol A running — \(DualProtocolACues.formatMMSS(DualProtocolACues.sessionDurationSeconds))"
+        statusMessage = "Paper A calibration — \(DualProtocolACues.formatMMSS(PaperACues.sessionDurationSeconds))"
         startTickTimer()
     }
 
     private func advanceCues(elapsed: TimeInterval) {
-        if elapsed >= DualProtocolACues.sessionDurationSeconds {
+        if elapsed >= PaperACues.sessionDurationSeconds {
             finishCueRun()
             return
         }
-        let cue = DualProtocolACues.cue(at: elapsed)
+        let cue = PaperACues.cue(at: elapsed)
         phase = .running(elapsed: elapsed, cue: cue)
     }
 
@@ -309,33 +319,40 @@ final class SingleProtocolASessionController: ObservableObject {
     private func ingest(reading: SensorReading) {
         let mono = ProcessInfo.processInfo.systemUptime
 
-        switch reading.sensorType {
-        case .ppgInfrared:
+        if reading.sensorType == .ppgInfrared {
             latestIR = reading.value
-            let red = lastRed.map { Int($0) }
-            gate.feedPPGSamples(
-                irSamples: [Int(reading.value)],
-                monoS: mono,
-                reds: red.map { [$0] }
-            )
-        case .ppgRed:
-            lastRed = reading.value
-        case .accelerometerX:
-            lastAccX = reading.value
-            feedAccIfReady(mono: mono)
-        case .accelerometerY:
-            lastAccY = reading.value
-            feedAccIfReady(mono: mono)
-        case .accelerometerZ:
-            lastAccZ = reading.value
-            feedAccIfReady(mono: mono)
-        case .temperature:
-            gate.feedTempC(reading.value)
-        default:
-            break
+        }
+
+        // The live batch already feeds the shared gate. A second feed would double-count each sample.
+        if !usesSharedGate {
+            switch reading.sensorType {
+            case .ppgInfrared:
+                let red = lastRed.map { Int($0) }
+                gate.feedPPGSamples(
+                    irSamples: [Int(reading.value)],
+                    monoS: mono,
+                    reds: red.map { [$0] }
+                )
+            case .ppgRed:
+                lastRed = reading.value
+            case .accelerometerX:
+                lastAccX = reading.value
+                feedAccIfReady(mono: mono)
+            case .accelerometerY:
+                lastAccY = reading.value
+                feedAccIfReady(mono: mono)
+            case .accelerometerZ:
+                lastAccZ = reading.value
+                feedAccIfReady(mono: mono)
+            case .temperature:
+                gate.feedTempC(reading.value)
+            default:
+                break
+            }
         }
 
         coupleSnippet = gate.statusSnippet()
+        deviceManager?.publishBeaconCouple()
 
         switch phase {
         case .seatQC:
@@ -391,6 +408,7 @@ final class SingleProtocolASessionController: ObservableObject {
         let mono = ProcessInfo.processInfo.systemUptime
         gate.tick(monoS: mono)
         coupleSnippet = gate.statusSnippet()
+        deviceManager?.publishBeaconCouple()
 
         switch phase {
         case .seatQC:

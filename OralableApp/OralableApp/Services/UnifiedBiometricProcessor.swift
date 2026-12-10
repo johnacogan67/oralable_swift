@@ -275,7 +275,14 @@ actor UnifiedBiometricProcessor {
         self.redACSpO2Buffer = CircularBuffer<Double>(capacity: capacity)
         self.irACSpO2Buffer = CircularBuffer<Double>(capacity: capacity)
         self.irDCRescueBuffer = CircularBuffer<Double>(capacity: max(capacity, 25))
+        #if DEBUG
+        // Research nights on a debug install. The release build still refuses this model.
+        self.mamInferenceManager = MAMInferenceManager(
+            classifier: CoreMLTemporalisClassifier(allowUnverifiedResearchArtifact: true)
+        )
+        #else
         self.mamInferenceManager = MAMInferenceManager()
+        #endif
 
         let fs = config.sampleRate
         self.irFilter = ButterworthFilter.hrBandpass(sampleRate: fs)
@@ -751,24 +758,14 @@ actor UnifiedBiometricProcessor {
             }
         }
 
-        // FFT fallback: peak detection failed on both channels, try FFT on IR
+        // Peak detection missed. Log the FFT result and do not publish it: last night
+        // it reported 47 bpm at quality 0.35–0.46, which is not a usable pulse.
         let (fftBpmIR, fftQualityIR) = calculateHeartRateFFT(from: irSignal, sampleRate: config.sampleRate)
-        if fftBpmIR > 0 && fftQualityIR >= config.minHRQuality * 0.7 {
-            if shouldEmitHeartRateDiagnosticLog() {
-                Logger.shared.debug("[BiometricProcessor] HR: FFT fallback on IR — bpm=\(fftBpmIR) quality=\(String(format: "%.2f", fftQualityIR))")
-            }
-            return (fftBpmIR, fftQualityIR, .fft, nil)
+        if shouldEmitHeartRateDiagnosticLog(), fftBpmIR > 0 {
+            Logger.shared.debug(
+                "[BiometricProcessor] HR: FFT not published — bpm=\(fftBpmIR) quality=\(String(format: "%.2f", fftQualityIR))"
+            )
         }
-
-        // FFT fallback on Green channel
-        let (fftBpmGreen, fftQualityGreen) = calculateHeartRateFFT(from: greenSignal, sampleRate: config.sampleRate)
-        if fftBpmGreen > 0 && fftQualityGreen >= config.minHRQuality * 0.7 {
-            if shouldEmitHeartRateDiagnosticLog() {
-                Logger.shared.debug("[BiometricProcessor] HR: FFT fallback on Green — bpm=\(fftBpmGreen) quality=\(String(format: "%.2f", fftQualityGreen))")
-            }
-            return (fftBpmGreen, fftQualityGreen, .fft, nil)
-        }
-
         return (0, 0, .unavailable, nil)
     }
 

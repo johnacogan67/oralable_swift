@@ -132,6 +132,17 @@ class DeviceManager: ObservableObject {
 
     /// Latest firmware status from primary MAM (TGM 3A0FF009).
     @Published var primaryFirmwareDeviceStatus: TGMDeviceStatus?
+
+    /// Protocol A `CouplingGate`, fed from the live stream. Setup Mode is not required.
+    let beaconSeatGate = CouplingGate(requireAcc: true)
+    /// 0 desk, 1 poor, 2 good. Nil until PPG is live.
+    @Published private(set) var beaconCoupleRaw: Int?
+
+    /// Seat is locked when couple is 2 and GATT status says worn.
+    var beaconSeatLocked: Bool {
+        beaconCoupleRaw == CoupleState.good.rawValue
+            && primaryFirmwareDeviceStatus?.worn == true
+    }
     /// Latest millivolts from `3A0FF004`.
     @Published var primaryBatteryMillivolts: Int?
     /// Usage model from `3A0FF00D` (firmware 1.0.86+). Nil on older firmware.
@@ -275,17 +286,20 @@ class DeviceManager: ObservableObject {
     private func setupAutomaticRecordingSession() {
         let session = AutomaticRecordingSession()
         session.skipCalibration = FeatureFlags.shared.vitalsPhaseEnabled
+        session.resumeWithinSeconds = 8 * 60 * 60
 
         session.onSessionStarted = { [weak self] in
             Logger.shared.info("[DeviceManager] Automatic recording session started")
             NRFConnectBLELogger.shared.throttleHighRateNotifications = false
             self?.backgroundWorker.setUnlimitedReconnectActive(true)
+            SleepSoundMonitor.shared.sessionDidStart()
         }
 
         session.onSessionStopped = { [weak self] eventCount in
             Logger.shared.info("[DeviceManager] Automatic recording session stopped with \(eventCount) events")
             NRFConnectBLELogger.shared.throttleHighRateNotifications = true
             self?.backgroundWorker.setUnlimitedReconnectActive(false)
+            SleepSoundMonitor.shared.sessionDidStop()
         }
 
         session.onStateChanged = { newState in
@@ -743,6 +757,48 @@ class DeviceManager: ObservableObject {
         } catch {
             Logger.shared.warning("[DeviceManager] Firmware placement apply failed: \(error.localizedDescription)")
         }
+    }
+
+    /// Feed the shared Protocol A seat gate from one live batch. Call on the main thread.
+    func feedBeaconSeat(
+        ir: [Double],
+        red: [Double],
+        ax: [Double],
+        ay: [Double],
+        az: [Double],
+        tempC: Double
+    ) {
+        let mono = ProcessInfo.processInfo.systemUptime
+        if primaryFirmwareDeviceStatus?.onDock == true {
+            beaconSeatGate.setOnDock(true)
+        } else {
+            beaconSeatGate.setOnDock(false)
+        }
+        if tempC.isFinite, tempC > 0 {
+            beaconSeatGate.feedTempC(tempC)
+        }
+        let irs = ir.map { Int($0) }
+        let reds = red.map { Int($0) }
+        if !irs.isEmpty {
+            beaconSeatGate.feedPPGSamples(irSamples: irs, monoS: mono, reds: reds)
+        }
+        let n = min(ax.count, ay.count, az.count)
+        if n > 0 {
+            var mags: [Double] = []
+            mags.reserveCapacity(n)
+            for i in 0..<n {
+                let x = ax[i], y = ay[i], z = az[i]
+                mags.append((x * x + y * y + z * z).squareRoot())
+            }
+            beaconSeatGate.feedAccMagnitudes(mags, monoS: mono)
+        }
+        _ = beaconSeatGate.tick(monoS: mono)
+        publishBeaconCouple()
+    }
+
+    /// Copy the shared gate into published state. Setup Mode reads the same gate.
+    func publishBeaconCouple() {
+        beaconCoupleRaw = beaconSeatGate.state?.rawValue
     }
 
     /// Worn on temple for on-body capture (overnight or structured session).

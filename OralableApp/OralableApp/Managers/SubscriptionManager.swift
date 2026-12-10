@@ -118,13 +118,9 @@ class SubscriptionManager: ObservableObject {
     // MARK: - Initialization
 
     init() {
-        loadSubscriptionStatus()
-        updateListenerTask = listenForTransactions()
-
-        Task {
-            await loadProducts()
-            await updateSubscriptionStatus()
-        }
+        // Free release. Do not query StoreKit and do not restore a paid tier.
+        currentTier = .basic
+        isPaidSubscriber = false
     }
 
     deinit {
@@ -293,12 +289,7 @@ class SubscriptionManager: ObservableObject {
     // MARK: - Feature Access
 
     func hasAccess(to feature: String) -> Bool {
-        switch currentTier {
-        case .basic:
-            return false // Can add specific basic features check here
-        case .premium:
-            return true
-        }
+        true
     }
 
     // MARK: - Product Information
@@ -361,24 +352,19 @@ class SubscriptionManager: ObservableObject {
     // MARK: - Feature Access
 
     func canShareWithMultipleProfessionals() -> Bool {
-        return currentTier == .premium
+        true
     }
 
     func hasAdvancedAnalytics() -> Bool {
-        return currentTier == .premium
+        true
     }
 
     func hasUnlimitedExport() -> Bool {
-        return currentTier == .premium
+        true
     }
 
     func maxProfessionalShares() -> Int {
-        switch currentTier {
-        case .basic:
-            return 1
-        case .premium:
-            return .max  // Unlimited
-        }
+        .max
     }
 
     // MARK: - Testing/Development

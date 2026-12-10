@@ -280,6 +280,9 @@ extension DeviceManager {
         isConnecting = false
 
         automaticRecordingSession?.onDeviceDisconnected()
+        if automaticRecordingSession?.isSessionActive == true {
+            Task { await AutoFlushService.shared.flushNow() }
+        }
 
         if let oralable = devices[peripheral.identifier] as? OralableDevice {
             backgroundWorker.setDeviceOffBody(false, for: peripheral.identifier)

@@ -60,6 +60,9 @@ struct RecordingSession: Identifiable, Codable {
     /// Hourly Temporalis / SASHB rollup (clinical temporalis report and history charts).
     var hourlyTemporalisSegments: [HourlyTemporalisSegment]? = nil
 
+    /// Beacon morning sliders, saved with the session and in metadata.json.
+    var morningCheckIn: BeaconMorningCheckIn? = nil
+
     init(
         id: UUID = UUID(),
         startTime: Date = Date(),
@@ -207,6 +210,16 @@ class RecordingSessionManager: ObservableObject {
 
     /// Persists session metadata (`recording_sessions.json`).
     func saveSessionsToDisk() {
+        saveSessions()
+    }
+
+    /// Attach the morning sliders to the live session, or the newest saved one.
+    func recordMorningCheckIn(_ checkIn: BeaconMorningCheckIn) {
+        if currentSession != nil {
+            currentSession?.morningCheckIn = checkIn
+        } else if !sessions.isEmpty {
+            sessions[0].morningCheckIn = checkIn
+        }
         saveSessions()
     }
 

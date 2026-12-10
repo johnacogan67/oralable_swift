@@ -24,6 +24,18 @@
 
 import SwiftUI
 
+// MAM palette. Black and white are the page. Red is the second colour.
+// Grey is only #D3D3D3 and #9E9E9E. Green is wellness. Blue is medical.
+enum MAMColor {
+    static let ink = Color(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 17.0 / 255.0)
+    static let paper = Color.white
+    static let greyLine = Color(red: 211.0 / 255.0, green: 211.0 / 255.0, blue: 211.0 / 255.0)
+    static let grey = Color(red: 158.0 / 255.0, green: 158.0 / 255.0, blue: 158.0 / 255.0)
+    static let red = Color(red: 200.0 / 255.0, green: 16.0 / 255.0, blue: 46.0 / 255.0)
+    static let wellness = Color(red: 21.0 / 255.0, green: 122.0 / 255.0, blue: 69.0 / 255.0)
+    static let medical = Color(red: 26.0 / 255.0, green: 78.0 / 255.0, blue: 137.0 / 255.0)
+}
+
 // MARK: - Main Design System
 
 class DesignSystem: ObservableObject {
@@ -94,11 +106,15 @@ struct ColorSystem {
     let border = Color("Border", bundle: nil)
     let divider = Color("Divider", bundle: nil)
     
-    // Semantic Colors
-    let info = Color.blue
-    let warning = Color.orange
-    let error = Color.red
-    let success = Color.green
+    // Semantic colours. Everyday type and controls stay black.
+    // Red marks a second emphasis or a fault. Green is a wellness state. Blue is medical.
+    let info = MAMColor.ink
+    let warning = MAMColor.red
+    let error = MAMColor.red
+    let success = MAMColor.wellness
+    let secondary = MAMColor.red
+    let wellness = MAMColor.wellness
+    let medical = MAMColor.medical
     
     // Shadow color
     let shadow = Color.black.opacity(0.1)

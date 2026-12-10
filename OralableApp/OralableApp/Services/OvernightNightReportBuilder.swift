@@ -104,7 +104,7 @@ enum OvernightNightReportBuilder {
                 return SessionWindow(start: simulated.startTime, end: end, sessionFileURL: file)
             }
         }
-        let start: Date = {
+        var start: Date = {
             if let t = currentSession?.startTime { return t }
             if let t = automaticSessionStart { return t }
             if let last = sessions.max(by: { $0.startTime < $1.startTime }) {
@@ -113,6 +113,14 @@ enum OvernightNightReportBuilder {
             if let first = liveHistory.first?.timestamp { return first }
             return Calendar.current.startOfDay(for: Date())
         }()
+        // After a restart there is no live session. A night that crossed midnight
+        // would otherwise start at today 00:00 and drop the evening flush.
+        if currentSession == nil && automaticSessionStart == nil {
+            let lookback = Date().addingTimeInterval(-18 * 3600)
+            if start > lookback {
+                start = lookback
+            }
+        }
         let end: Date = {
             if let end = currentSession?.endTime { return end }
             if let last = liveHistory.last?.timestamp { return max(last, Date()) }
@@ -124,6 +132,66 @@ enum OvernightNightReportBuilder {
                 .max(by: { $0.startTime < $1.startTime })?
                 .dataFilePath
         return SessionWindow(start: start, end: end, sessionFileURL: file)
+    }
+
+    struct Request: Sendable {
+        var window: SessionWindow
+        var liveHistory: [SensorData]
+        var hourlySegments: [HourlyTemporalisSegment]
+        var tfiPercent: Double
+        var isSimulated: Bool
+    }
+
+    /// Snapshot the managers on the main thread. The parse and classifier run afterwards, off that thread.
+    @MainActor
+    static func capture(
+        recordingSessionManager: RecordingSessionManager,
+        automaticSessionStart: Date?,
+        liveHistory: [SensorData],
+        sessionHistoryStore: SessionHistoryStore,
+        tfiPercent: Double
+    ) -> Request {
+        let current = recordingSessionManager.currentSession
+        let sessions = recordingSessionManager.sessions
+        let hourly = Array(sessionHistoryStore.segmentByHour.values).sorted { $0.hourIndex < $1.hourIndex }
+        let window = resolveSessionWindow(
+            currentSession: current,
+            automaticSessionStart: automaticSessionStart,
+            sessions: sessions,
+            liveHistory: liveHistory
+        )
+        let simulated = sessions.contains { session in
+            session.tags.contains(SimulatedWornNight.sessionTag)
+                && session.dataFilePath == window.sessionFileURL
+        }
+        return Request(
+            window: window,
+            liveHistory: liveHistory,
+            hourlySegments: hourly,
+            tfiPercent: tfiPercent,
+            isSimulated: simulated
+        )
+    }
+
+    /// One flush-cache read, then classification. Safe to await from the Share button.
+    nonisolated static func buildCached(_ request: Request) async -> Result {
+        await Task.detached(priority: .userInitiated) {
+            let samples = await NightReportSampleLoader.loadUsingCache(
+                sessionStart: request.window.start.addingTimeInterval(-2),
+                sessionEnd: request.window.end.addingTimeInterval(2),
+                liveHistory: request.liveHistory,
+                sessionFileURL: request.window.sessionFileURL
+            )
+            let analysis = OvernightStateClassifier.analyze(samples)
+            return Result(
+                window: request.window,
+                samples: samples,
+                analysis: analysis,
+                hourlySegments: request.hourlySegments,
+                tfiPercent: request.tfiPercent,
+                isSimulated: request.isSimulated
+            )
+        }.value
     }
 
     nonisolated static func build(
@@ -156,25 +224,20 @@ enum OvernightNightReportBuilder {
         sessionHistoryStore: SessionHistoryStore,
         tfiPercent: Double
     ) -> Result {
-        let current = recordingSessionManager.currentSession
-        let sessions = recordingSessionManager.sessions
-        let hourly = Array(sessionHistoryStore.segmentByHour.values).sorted { $0.hourIndex < $1.hourIndex }
-        let window = resolveSessionWindow(
-            currentSession: current,
+        let request = capture(
+            recordingSessionManager: recordingSessionManager,
             automaticSessionStart: automaticSessionStart,
-            sessions: sessions,
-            liveHistory: liveHistory
-        )
-        var result = build(
-            window: window,
             liveHistory: liveHistory,
-            hourlySegments: hourly,
+            sessionHistoryStore: sessionHistoryStore,
             tfiPercent: tfiPercent
         )
-        result.isSimulated = sessions.contains { session in
-            session.tags.contains(SimulatedWornNight.sessionTag)
-                && session.dataFilePath == result.window.sessionFileURL
-        }
+        var result = build(
+            window: request.window,
+            liveHistory: request.liveHistory,
+            hourlySegments: request.hourlySegments,
+            tfiPercent: request.tfiPercent
+        )
+        result.isSimulated = request.isSimulated
         return result
     }
 }
@@ -206,12 +269,13 @@ enum OvernightBandCalculator {
         }
         let wearH = max(1e-6, kpis.wearS / 3600.0)
         let tfi = result.tfiPercent > 0 ? result.tfiPercent : 0
-        let sashbPerH = kpis.sashb / wearH
-        let rescuePerH = Double(kpis.rescueCount) / wearH
+        let oxygenUsable = kpis.spo2Mean.isFinite
+        let sashbPerH = oxygenUsable ? kpis.sashb / wearH : .nan
+        let rescuePerH = oxygenUsable ? Double(kpis.rescueCount) / wearH : .nan
 
         let tfiLevel: OvernightBandLevel = tfi < 35 ? .low : (tfi <= 65 ? .moderate : .high)
-        let sashbLevel: OvernightBandLevel = sashbPerH < 50 ? .low : (sashbPerH <= 200 ? .moderate : .high)
-        let rescueLevel: OvernightBandLevel = rescuePerH < 1 ? .low : (rescuePerH <= 3 ? .moderate : .high)
+        let sashbLevel: OvernightBandLevel = !oxygenUsable ? .insufficient : (sashbPerH < 50 ? .low : (sashbPerH <= 200 ? .moderate : .high))
+        let rescueLevel: OvernightBandLevel = !oxygenUsable ? .insufficient : (rescuePerH < 1 ? .low : (rescuePerH <= 3 ? .moderate : .high))
 
         return [
             OvernightBandChip(
@@ -221,12 +285,12 @@ enum OvernightBandCalculator {
             ),
             OvernightBandChip(
                 label: "Oxygen burden",
-                valueText: String(format: "%.0f %%·s/h", sashbPerH),
+                valueText: oxygenUsable ? String(format: "%.0f %%·s/h", sashbPerH) : "—",
                 level: sashbLevel
             ),
             OvernightBandChip(
                 label: "Rescue pattern",
-                valueText: String(format: "%.1f /h", rescuePerH),
+                valueText: oxygenUsable ? String(format: "%.1f /h", rescuePerH) : "—",
                 level: rescueLevel
             )
         ]

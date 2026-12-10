@@ -22,9 +22,11 @@ struct LoginView: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            MAMNameText(prefix: "Sign In to ")
-                .font(.title2)
-                .bold()
+            VStack(spacing: 8) {
+                MAMWordmark()
+                MAMTagline()
+            }
+            .padding(.bottom, 8)
 
             SignInWithAppleButton(.signIn) { request in
                 request.requestedScopes = [.fullName, .email]

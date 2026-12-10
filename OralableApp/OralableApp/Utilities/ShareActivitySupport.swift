@@ -17,19 +17,14 @@ import UniformTypeIdentifiers
 
 enum ShareActivityItems {
 
-    /// Seconds to keep temp share copies after the sheet closes (async targets need time to read the file).
-    static let tempFileRetentionSeconds: TimeInterval = 300
+    /// Seconds to keep temp share copies after the sheet closes (Mail and WhatsApp read the file after the sheet closes).
+    static let tempFileRetentionSeconds: TimeInterval = 900
 
     /// Returns activity items and temp file URLs that must be deleted after sharing completes.
     static func preparingForShare(_ items: [Any]) -> (prepared: [Any], tempURLsToDelete: [URL]) {
         var tempURLsToDelete: [URL] = []
         let prepared: [Any] = items.map { item in
             guard let url = item as? URL, url.isFileURL else { return item }
-            let contentType = utType(forFileURL: url)
-            // CSV: share in-memory data — avoids LaunchServices -10814 / CKShare probing on tmp file URLs.
-            if contentType == .commaSeparatedText, let data = try? Data(contentsOf: url) {
-                return ShareableCSVDataItem(filename: url.lastPathComponent, data: data)
-            }
             do {
                 let shareURL = try makeSecureShareCopy(of: url)
                 if shareURL != url {
@@ -61,6 +56,7 @@ enum ShareActivityItems {
         case "pdf": return .pdf
         case "json": return .json
         case "txt", "log": return .plainText
+        case "edf": return .data
         default:
             return UTType(filenameExtension: ext) ?? .data
         }
@@ -69,44 +65,7 @@ enum ShareActivityItems {
 
 // MARK: - Activity item sources
 
-/// In-memory CSV — avoids file-URL LaunchServices errors (-10814, CKShare/SWY).
-final class ShareableCSVDataItem: NSObject, UIActivityItemSource {
-    private let filename: String
-    private let data: Data
-
-    init(filename: String, data: Data) {
-        self.filename = filename
-        self.data = data
-        super.init()
-    }
-
-    func activityViewControllerPlaceholderItem(_ activityViewController: UIActivityViewController) -> Any {
-        filename
-    }
-
-    func activityViewController(
-        _ activityViewController: UIActivityViewController,
-        itemForActivityType activityType: UIActivity.ActivityType?
-    ) -> Any? {
-        data
-    }
-
-    func activityViewController(
-        _ activityViewController: UIActivityViewController,
-        dataTypeIdentifierForActivityType activityType: UIActivity.ActivityType?
-    ) -> String {
-        UTType.commaSeparatedText.identifier
-    }
-
-    func activityViewController(
-        _ activityViewController: UIActivityViewController,
-        subjectForActivityType activityType: UIActivity.ActivityType?
-    ) -> String {
-        filename
-    }
-}
-
-/// File URL wrapper with explicit UTType — for PDF/JSON exports.
+/// File URL wrapper with explicit UTType. Mail and WhatsApp attach a file URL; they drop an in-memory CSV.
 final class ShareableFileItem: NSObject, UIActivityItemSource {
     private let fileURL: URL
     private let contentType: UTType
@@ -195,11 +154,13 @@ enum SharePresentationSupport {
     private static var shareCleanupWorkItem: DispatchWorkItem?
     private static var shareTempURLs: [URL] = []
 
+    /// Presents the system share sheet. `onDismiss` runs after the sheet closes, so a later alert does not replace it.
     @MainActor
-    static func presentShareSheet(items: [Any]) {
+    @discardableResult
+    static func presentShareSheet(items: [Any], onDismiss: (@MainActor () -> Void)? = nil) -> Bool {
         guard let presenter = topViewController() else {
             Logger.shared.error("[SharePresentation] Share sheet: no view controller")
-            return
+            return false
         }
 
         let (prepared, tempURLs) = ShareActivityItems.preparingForShare(items)
@@ -211,6 +172,10 @@ enum SharePresentationSupport {
                 Logger.shared.warning("[SharePresentation] Share completed=\(completed) error: \(error.localizedDescription)")
             }
             scheduleShareTempCleanup()
+            guard let onDismiss else { return }
+            Task { @MainActor in
+                onDismiss()
+            }
         }
 
         if let popover = vc.popoverPresentationController {
@@ -225,6 +190,7 @@ enum SharePresentationSupport {
         }
 
         presenter.present(vc, animated: true)
+        return true
     }
 
     private static func scheduleShareTempCleanup() {

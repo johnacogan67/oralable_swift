@@ -69,8 +69,8 @@ class SubscriptionIntegrationTests: XCTestCase {
         subscriptionManager.resetToBasic()
         #endif
 
-        // Basic tier should not have access to premium features
-        XCTAssertFalse(subscriptionManager.hasAccess(to: "premiumFeature"))
+        // Free release: every feature is open. StoreKit is not consulted.
+        XCTAssertTrue(subscriptionManager.hasAccess(to: "premiumFeature"))
     }
 
     func testFeatureAccessPremiumTier() {
@@ -250,7 +250,7 @@ class SubscriptionIntegrationTests: XCTestCase {
         #if DEBUG
         // Basic tier - should not be able to share with multiple
         subscriptionManager.resetToBasic()
-        XCTAssertFalse(subscriptionManager.canShareWithMultipleProfessionals())
+        XCTAssertTrue(subscriptionManager.canShareWithMultipleProfessionals())
 
         // Premium tier - should be able to share with multiple
         subscriptionManager.simulatePurchase()
@@ -261,7 +261,7 @@ class SubscriptionIntegrationTests: XCTestCase {
     func testHasAdvancedAnalytics() {
         #if DEBUG
         subscriptionManager.resetToBasic()
-        XCTAssertFalse(subscriptionManager.hasAdvancedAnalytics())
+        XCTAssertTrue(subscriptionManager.hasAdvancedAnalytics())
 
         subscriptionManager.simulatePurchase()
         XCTAssertTrue(subscriptionManager.hasAdvancedAnalytics())
@@ -271,7 +271,7 @@ class SubscriptionIntegrationTests: XCTestCase {
     func testHasUnlimitedExport() {
         #if DEBUG
         subscriptionManager.resetToBasic()
-        XCTAssertFalse(subscriptionManager.hasUnlimitedExport())
+        XCTAssertTrue(subscriptionManager.hasUnlimitedExport())
 
         subscriptionManager.simulatePurchase()
         XCTAssertTrue(subscriptionManager.hasUnlimitedExport())
@@ -281,7 +281,7 @@ class SubscriptionIntegrationTests: XCTestCase {
     func testMaxProfessionalShares() {
         #if DEBUG
         subscriptionManager.resetToBasic()
-        XCTAssertEqual(subscriptionManager.maxProfessionalShares(), 1)
+        XCTAssertEqual(subscriptionManager.maxProfessionalShares(), Int.max)
 
         subscriptionManager.simulatePurchase()
         XCTAssertEqual(subscriptionManager.maxProfessionalShares(), Int.max)

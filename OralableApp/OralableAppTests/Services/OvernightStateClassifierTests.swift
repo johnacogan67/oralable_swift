@@ -8,6 +8,25 @@ import XCTest
 
 final class OvernightStateClassifierTests: XCTestCase {
 
+    func testFlushTimestampMatchesTheISOFormatter() {
+        let raw = "2026-12-08T21:27:05.509Z"
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let expected = formatter.date(from: raw)
+        let parsed = FlushTimestamp.parse(Substring(raw))
+        XCTAssertEqual(parsed?.timeIntervalSince1970 ?? -1, expected?.timeIntervalSince1970 ?? -2, accuracy: 0.001)
+        let csv = """
+        device_type,iso8601_timestamp,red,ir,green,accel_x,accel_y,accel_z,spo2_percent,temp_celsius,ppg_packet_gap
+        oralable,2026-12-08T21:27:05.509Z,1,316570,2,0,0,16384,98,36.2,0
+        oralable,2026-12-08T21:27:05.529Z,1,316000,2,0,0,16384,98,36.2,1
+        """
+        let rows = FlushCSVCache.parse(text: csv)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows[0].ir, 316570, accuracy: 0.1)
+        XCTAssertEqual(rows[1].gap, 1)
+        XCTAssertEqual(rows[0].time.timeIntervalSince1970, expected?.timeIntervalSince1970 ?? -2, accuracy: 0.001)
+    }
+
     func testClassifyTonicPhasicRescueRecovery() {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         var samples: [NightReportSample] = []
@@ -148,6 +167,57 @@ final class OvernightStateClassifierTests: XCTestCase {
         XCTAssertTrue(analysis.timeline.allSatisfy { $0.state == .quiet })
     }
 
+    func testTempleHeatAt41CStillCountsAsWear() {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_400)
+        var samples: [NightReportSample] = []
+        for i in 0..<80 {
+            samples.append(
+                NightReportSample(
+                    timestamp: t0.addingTimeInterval(Double(i) * 0.1),
+                    ir: 370_000,
+                    accelX: 0,
+                    accelY: 0,
+                    accelZ: 16_384,
+                    spo2: 97,
+                    temperature: 41.25
+                )
+            )
+        }
+        guard let analysis = OvernightStateClassifier.analyze(samples, classifyHz: 10, timelineHz: 2) else {
+            XCTFail("Expected analysis")
+            return
+        }
+        XCTAssertGreaterThan(analysis.kpis.wearS, 5)
+    }
+
+    func testInfraredCollapseStopsWearWhileTemperatureIsStillSkin() {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_500)
+        var samples: [NightReportSample] = []
+        for i in 0..<400 {
+            let lifted = i >= 200
+            samples.append(
+                NightReportSample(
+                    timestamp: t0.addingTimeInterval(Double(i) * 0.1),
+                    ir: lifted ? 85_000 : 380_000,
+                    accelX: lifted ? 50 : 0,
+                    accelY: 0,
+                    accelZ: 16_384,
+                    spo2: lifted ? 70 : 97,
+                    temperature: 37.0
+                )
+            )
+        }
+        guard let analysis = OvernightStateClassifier.analyze(samples, classifyHz: 10, timelineHz: 2) else {
+            XCTFail("Expected analysis")
+            return
+        }
+        XCTAssertLessThan(analysis.kpis.wearS, 25)
+        XCTAssertGreaterThan(analysis.kpis.wearS, 15)
+        let late = analysis.timeline.filter { $0.elapsedS >= 25 }
+        XCTAssertFalse(late.isEmpty)
+        XCTAssertTrue(late.allSatisfy { $0.state == .quiet })
+    }
+
     func testMissingTemperatureKeepsMacParityPath() {
         let t0 = Date(timeIntervalSince1970: 1_700_000_300)
         var samples: [NightReportSample] = []
@@ -243,5 +313,71 @@ final class OvernightStateClassifierTests: XCTestCase {
         )
         XCTAssertEqual(samples.count, 20)
         XCTAssertNotNil(OvernightStateClassifier.analyze(samples))
+    }
+
+    func testFlooredOxygenDoesNotScoreRescue() {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        var samples: [NightReportSample] = []
+        for i in 0..<150 {
+            samples.append(
+                NightReportSample(
+                    timestamp: t0.addingTimeInterval(Double(i) * 0.1),
+                    ir: i < 100 ? 200_000 : 100_000,
+                    accelX: 0,
+                    accelY: 0,
+                    accelZ: 16_384,
+                    spo2: 60
+                )
+            )
+        }
+
+        guard let analysis = OvernightStateClassifier.analyze(samples) else {
+            XCTFail("Expected analysis")
+            return
+        }
+
+        XCTAssertFalse(analysis.timeline.contains { $0.state == .rescue })
+        XCTAssertEqual(analysis.kpis.rescueCount, 0)
+        XCTAssertFalse(analysis.kpis.spo2Mean.isFinite)
+        XCTAssertEqual(analysis.kpis.sashb, 0, accuracy: 0.001)
+        XCTAssertTrue(analysis.kpis.tonicMin > 0)
+    }
+
+    func testRadioGapSplitsABout() {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        var samples: [NightReportSample] = []
+        for i in 0..<100 {
+            samples.append(
+                NightReportSample(
+                    timestamp: t0.addingTimeInterval(Double(i) * 0.1),
+                    ir: i < 80 ? 200_000 : 100_000,
+                    accelX: 0,
+                    accelY: 0,
+                    accelZ: 16_384,
+                    spo2: 97
+                )
+            )
+        }
+        for i in 0..<20 {
+            samples.append(
+                NightReportSample(
+                    timestamp: t0.addingTimeInterval(40 + Double(i) * 0.1),
+                    ir: 100_000,
+                    accelX: 0,
+                    accelY: 0,
+                    accelZ: 16_384,
+                    spo2: 97
+                )
+            )
+        }
+
+        guard let analysis = OvernightStateClassifier.analyze(samples) else {
+            XCTFail("Expected analysis")
+            return
+        }
+
+        let tonic = analysis.bouts.filter { $0.state == .tonic }
+        XCTAssertGreaterThan(tonic.count, 1)
+        XCTAssertTrue(tonic.allSatisfy { $0.durationS < 30 })
     }
 }

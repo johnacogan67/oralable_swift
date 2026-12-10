@@ -35,6 +35,15 @@ struct SingleProtocolASetupView: View {
             .background(designSystem.colors.backgroundSecondary)
             .navigationTitle("Protocol A Setup")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Leave") {
+                        controller.releaseWornPlacement()
+                        controller.cancel()
+                        firstLaunchManager.markProtocolASetupCompleted()
+                    }
+                }
+            }
             .onAppear {
                 controller.attach(deviceManager: deviceManager)
             }
@@ -54,7 +63,7 @@ struct SingleProtocolASetupView: View {
             Text("Setup — single MAM")
                 .font(designSystem.typography.bodySmall)
                 .fontWeight(.semibold)
-            Text("Seat the MAM on anterior temporalis (temple). PPG toward skin. This is a ~6 minute training protocol — wellness only, not a medical diagnosis.")
+            Text("Seat the MAM on anterior temporalis (temple). PPG toward skin. Five-minute Paper A calibration: taps at 1:00, three 5-second maximum clenches, then 25%, 50%, and 75%. Wellness only, not a diagnosis.")
                 .font(designSystem.typography.caption)
                 .foregroundColor(designSystem.colors.textSecondary)
             Text("Keep BLE linked the whole session. FW 1.0.71+ stops sensors if the link drops.")
@@ -124,7 +133,7 @@ struct SingleProtocolASetupView: View {
                     .font(designSystem.typography.labelMedium)
                     .padding(.top, 4)
                 if case .running(let elapsed, _) = controller.phase {
-                    Text("\(DualProtocolACues.formatMMSS(elapsed)) / \(DualProtocolACues.formatMMSS(DualProtocolACues.sessionDurationSeconds))")
+                    Text("\(DualProtocolACues.formatMMSS(elapsed)) / \(DualProtocolACues.formatMMSS(PaperACues.sessionDurationSeconds))")
                         .font(designSystem.typography.caption)
                         .foregroundColor(designSystem.colors.textTertiary)
                 }
@@ -194,6 +203,7 @@ struct SingleProtocolASetupView: View {
                 .font(designSystem.typography.caption)
             case .done(let artifacts):
                 Button {
+                    controller.releaseWornPlacement()
                     ingestIntoGeneralMode(artifacts)
                     firstLaunchManager.markProtocolASetupCompleted()
                 } label: {

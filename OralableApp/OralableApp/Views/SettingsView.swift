@@ -42,6 +42,7 @@ struct SettingsView: View {
     /// Toggle between standard and simplified dashboard
     @AppStorage("useSimplifiedDashboard") private var useSimplifiedDashboard: Bool = false
     @AppStorage("oralable.settings.appleHealthSync") private var appleHealthSyncEnabled: Bool = false
+    @AppStorage(SleepSoundMonitor.consentKey) private var sleepSoundConsent: Bool = false
 
     init(viewModel: SettingsViewModel) {
         _viewModel = StateObject(wrappedValue: viewModel)
@@ -166,6 +167,22 @@ struct SettingsView: View {
                     } header: {
                         Text("Vitals pilot")
                     }
+                }
+
+                Section {
+                    Toggle(isOn: $sleepSoundConsent) {
+                        Text("Mark sleep sounds")
+                    }
+                    .onChange(of: sleepSoundConsent) { _, agreed in
+                        SleepSoundMonitor.shared.setConsent(
+                            agreed,
+                            sessionActive: dependencies.deviceManager.automaticRecordingSession?.isSessionActive == true
+                        )
+                    }
+                } header: {
+                    Text("Sleep sounds")
+                } footer: {
+                    Text("Leave the phone by the pillow, on charge. The microphone marks snore, grind, or other, with the time. It does not keep the sound. It is not an apnea count, and it does not confirm that teeth touched. Nothing is stored unless this is on.")
                 }
 
                 // Display Settings Section - ALWAYS SHOWN

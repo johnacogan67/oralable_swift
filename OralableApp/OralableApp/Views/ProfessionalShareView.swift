@@ -52,7 +52,7 @@ struct ProfessionalShareView: View {
                 }
 
                 Text(
-                    "Your clinician enters this code in Oralable for Professionals. The package contains de-identified rollups and session summaries — not raw PPG."
+                    "Your clinician enters this code in MAM for Professionals. The package contains de-identified rollups and session summaries — not raw PPG."
                 )
                 .font(designSystem.typography.bodySmall)
                 .foregroundColor(designSystem.colors.textSecondary)

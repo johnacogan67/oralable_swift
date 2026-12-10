@@ -17,7 +17,7 @@ enum ResearchRawDataExport {
         var lines: [String] = []
         lines.reserveCapacity(samples.count + 1)
         let overrideFlag = isManualOverride ? "1" : "0"
-        lines.append("device_type,iso8601_timestamp,red,ir,ambient_ir_raw,green,accel_x,accel_y,accel_z,temp_celsius,battery_percent,heart_rate_bpm,spo2_percent,is_manual_override,hrv_ms")
+        lines.append("device_type,iso8601_timestamp,red,ir,ambient_ir_raw,green,accel_x,accel_y,accel_z,temp_celsius,battery_percent,heart_rate_bpm,spo2_percent,is_manual_override,hrv_ms,ppg_frame_counter,ppg_packet_gap")
         let fmt = ISO8601DateFormatter()
         fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         for s in samples {
@@ -25,6 +25,8 @@ enum ResearchRawDataExport {
             let hr = s.heartRate.map { String(format: "%.1f", $0.bpm) } ?? ""
             let hrv = s.heartRate?.hrvMs.map { String(format: "%.1f", $0) } ?? ""
             let ox = s.spo2.map { String(format: "%.0f", $0.percentage) } ?? ""
+            let frame = s.ppgFrameCounter.map(String.init) ?? ""
+            let gap = s.ppgPacketGap.map(String.init) ?? ""
             let row = [
                 s.deviceType.rawValue,
                 ts,
@@ -40,7 +42,9 @@ enum ResearchRawDataExport {
                 hr,
                 ox,
                 overrideFlag,
-                hrv
+                hrv,
+                frame,
+                gap
             ].joined(separator: ",")
             lines.append(row)
         }

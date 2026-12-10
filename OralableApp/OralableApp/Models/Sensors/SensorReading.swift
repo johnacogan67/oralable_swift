@@ -39,6 +39,9 @@ struct SensorReading: Codable, Identifiable, Equatable {
     /// This ensures readings from the same hardware sample are grouped together
     let frameNumber: UInt32?
 
+    /// PPG packets missing before this notify. 0 is contiguous. Negative is a counter reset.
+    let ppgPacketGap: Int?
+
     // MARK: - Initialization
 
     init(
@@ -49,7 +52,8 @@ struct SensorReading: Codable, Identifiable, Equatable {
         deviceId: String? = nil,
         quality: Double? = nil,
         rawMillivolts: Int32? = nil,
-        frameNumber: UInt32? = nil
+        frameNumber: UInt32? = nil,
+        ppgPacketGap: Int? = nil
     ) {
         self.id = id
         self.sensorType = sensorType
@@ -59,6 +63,7 @@ struct SensorReading: Codable, Identifiable, Equatable {
         self.quality = quality
         self.rawMillivolts = rawMillivolts
         self.frameNumber = frameNumber
+        self.ppgPacketGap = ppgPacketGap
     }
     
     // MARK: - Computed Properties

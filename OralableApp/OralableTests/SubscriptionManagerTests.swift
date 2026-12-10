@@ -70,8 +70,8 @@ class SubscriptionManagerTests: XCTestCase {
         subscriptionManager.resetToBasic()
         #endif
 
-        // Basic tier should not have access to premium features
-        XCTAssertFalse(subscriptionManager.hasAccess(to: "premiumFeature"))
+        // Free release: every feature is open. StoreKit is not consulted.
+        XCTAssertTrue(subscriptionManager.hasAccess(to: "premiumFeature"))
     }
 
     func testFeatureAccessPremiumTier() {
@@ -120,8 +120,8 @@ class SubscriptionManagerTests: XCTestCase {
         // The subscription manager should have product identifiers defined
         // We can't directly test private properties, but we can test
         // that products will be loaded if available
-        XCTAssertFalse(subscriptionManager.availableProducts.isEmpty || subscriptionManager.isLoading,
-                      "Products should either be loaded or currently loading")
+        XCTAssertTrue(subscriptionManager.availableProducts.isEmpty)
+        XCTAssertFalse(subscriptionManager.isLoading)
     }
 
     // MARK: - Loading State Tests
@@ -248,7 +248,7 @@ class SubscriptionManagerTests: XCTestCase {
         #if DEBUG
         // Basic tier - should not be able to share with multiple
         subscriptionManager.resetToBasic()
-        XCTAssertFalse(subscriptionManager.canShareWithMultipleProfessionals())
+        XCTAssertTrue(subscriptionManager.canShareWithMultipleProfessionals())
 
         // Premium tier - should be able to share with multiple
         subscriptionManager.simulatePurchase()
@@ -259,7 +259,7 @@ class SubscriptionManagerTests: XCTestCase {
     func testHasAdvancedAnalytics() {
         #if DEBUG
         subscriptionManager.resetToBasic()
-        XCTAssertFalse(subscriptionManager.hasAdvancedAnalytics())
+        XCTAssertTrue(subscriptionManager.hasAdvancedAnalytics())
 
         subscriptionManager.simulatePurchase()
         XCTAssertTrue(subscriptionManager.hasAdvancedAnalytics())
@@ -269,7 +269,7 @@ class SubscriptionManagerTests: XCTestCase {
     func testHasUnlimitedExport() {
         #if DEBUG
         subscriptionManager.resetToBasic()
-        XCTAssertFalse(subscriptionManager.hasUnlimitedExport())
+        XCTAssertTrue(subscriptionManager.hasUnlimitedExport())
 
         subscriptionManager.simulatePurchase()
         XCTAssertTrue(subscriptionManager.hasUnlimitedExport())
@@ -279,7 +279,7 @@ class SubscriptionManagerTests: XCTestCase {
     func testMaxProfessionalShares() {
         #if DEBUG
         subscriptionManager.resetToBasic()
-        XCTAssertEqual(subscriptionManager.maxProfessionalShares(), 1)
+        XCTAssertEqual(subscriptionManager.maxProfessionalShares(), Int.max)
 
         subscriptionManager.simulatePurchase()
         XCTAssertEqual(subscriptionManager.maxProfessionalShares(), Int.max)

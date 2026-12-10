@@ -5,7 +5,7 @@
 //  Welcome and onboarding flow for new users.
 //
 //  Pages:
-//  - Welcome: App introduction with tagline "Handle the truth"
+//  - Welcome: Courier New lockup, then the night intro
 //  - Features: Key capabilities overview
 //  - Sign In: Apple ID authentication
 //
@@ -29,7 +29,7 @@ struct OnboardingView: View {
     private let onboardingPages = [
         OnboardingPage(
             icon: nil,
-            tagline: "Handle the truth",
+            tagline: nil,
             title: "One night on the temple",
             description: "Charge on the MAM case. Pad or tape on the temple for one night. Heart rate and blood oxygen. Wellness — not a diagnosis.",
             color: .black
@@ -59,15 +59,12 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Logo
-            Image("MAMMark")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 240, height: 86)
-                .accessibilityLabel("MAM")
-                .accessibilityIdentifier("MAMMark")
-                .padding(.top, designSystem.spacing.xxl + designSystem.spacing.buttonPadding)
-                .padding(.bottom, designSystem.spacing.xl + designSystem.spacing.sm)
+            VStack(spacing: designSystem.spacing.sm) {
+                MAMWordmark()
+                MAMTagline()
+            }
+            .padding(.top, designSystem.spacing.xxl + designSystem.spacing.buttonPadding)
+            .padding(.bottom, designSystem.spacing.xl + designSystem.spacing.sm)
 
             // Paging content
             TabView(selection: $currentPage) {

@@ -9,7 +9,7 @@
 import UIKit
 import OralableCore
 
-struct ClinicalReportPatientMetadata {
+struct ClinicalReportPatientMetadata: Sendable {
     var ageYears: Int?
     var weightKg: Double?
     var heightCm: Double?
@@ -28,7 +28,7 @@ struct ClinicalReportPatientMetadata {
     }
 }
 
-struct ClinicalReportPayload {
+struct ClinicalReportPayload: Sendable {
     var patient: ClinicalReportPatientMetadata
     var patientName: String
     var dateOfStudy: Date
@@ -49,6 +49,8 @@ struct ClinicalReportPayload {
     var deviceId: String = ""
     /// Heart-rate mean/min and RMSSD. Empty omits the line.
     var heartSummary: String = ""
+    /// Morning sliders. Nil omits the block.
+    var morningCheckIn: BeaconMorningCheckIn? = nil
 }
 
 enum ClinicalReportGenerator {
@@ -153,6 +155,14 @@ enum ClinicalReportGenerator {
             "  Weight: \(payload.patient.weightKg.map { String(format: "%.1f kg", $0) } ?? "—")".draw(at: CGPoint(x: 48, y: y), withAttributes: body); y += 16
             "  BMI: \(payload.patient.bmi.map { String(format: "%.1f", $0) } ?? "—")".draw(at: CGPoint(x: 48, y: y), withAttributes: body); y += 20
 
+            if let checkIn = payload.morningCheckIn {
+                "Morning check-in".draw(at: CGPoint(x: 48, y: y), withAttributes: bold)
+                y += 18
+                "  Jaw soreness: \(Int(checkIn.jawSoreness.rounded())) / 10".draw(at: CGPoint(x: 48, y: y), withAttributes: body); y += 16
+                "  Morning headache: \(Int(checkIn.morningHeadache.rounded())) / 10".draw(at: CGPoint(x: 48, y: y), withAttributes: body); y += 16
+                "  Sleep restfulness: \(Int(checkIn.sleepRestfulness.rounded())) / 10".draw(at: CGPoint(x: 48, y: y), withAttributes: body); y += 20
+            }
+
             "Overnight KPIs (device-inferred wellness states — not a diagnosis)".draw(
                 at: CGPoint(x: 48, y: y), withAttributes: bold
             )
@@ -163,15 +173,22 @@ enum ClinicalReportGenerator {
                 let k = a.kpis
                 var lines = [
                     "Wear: \(fmt1(k.wearS / 60.0)) min (\(a.sampleCount) samples)   |   TFI: \(fmt1(payload.tfiPercent))%",
-                    "Beacon: evaluable ≥4 h worn (6 h better for hypnogram figure). Bands from ≥1 h. Not AHI.",
+                    "Beacon: evaluable ≥4 h worn (6 h better for hypnogram figure). Bands from ≥1 h. Not a sleep-apnea index.",
                     "Tonic: \(fmt1(k.tonicMin)) min (longest \(fmt1(k.longestTonicS)) s)   |   Phasic: \(fmt1(k.phasicMin)) min (\(k.phasicBoutCount) bouts)",
-                    "Rescue: \(k.rescueCount) events (\(fmt1(k.rescueTotalS)) s)   |   Recovery med/max: \(fmt1(k.recoveryMedianS))/\(fmt1(k.recoveryMaxS)) s",
-                    "SASHB: \(fmt1(k.sashb)) %·s   |   SpO₂ μ/min: \(fmt1(k.spo2Mean))/\(fmt1(k.spo2Min))%",
+                ]
+                if k.spo2Mean.isFinite {
+                    lines.append("Rescue: \(k.rescueCount) events (\(fmt1(k.rescueTotalS)) s)   |   Recovery med/max: \(fmt1(k.recoveryMedianS))/\(fmt1(k.recoveryMaxS)) s")
+                    lines.append("SASHB: \(fmt1(k.sashb)) %·s   |   SpO₂ μ/min: \(fmt1(k.spo2Mean))/\(fmt1(k.spo2Min))%")
+                } else {
+                    lines.append("Rescue: not scored. The oxygen trace was not usable.")
+                    lines.append("SASHB: not scored. SpO₂ was not usable.")
+                }
+                lines.append(contentsOf: [
                     payload.heartSummary,
                     "Smoking-gun r (hourly): \(payload.spO2ClenchCorrelation.map { fmt($0) } ?? "insufficient data")"
-                ]
+                ])
                 if payload.isSimulated {
-                    lines.insert("Simulated night. Not a recorded night. Not AHI.", at: 0)
+                    lines.insert("Simulated night. Not a recorded night. Not a sleep-apnea index.", at: 0)
                 }
                 kpiLines = lines
             } else {
@@ -184,7 +201,7 @@ enum ClinicalReportGenerator {
                     "(Bout-level analysis unavailable — showing hourly rollups only)"
                 ]
                 if payload.isSimulated {
-                    lines.insert("Simulated night. Not a recorded night. Not AHI.", at: 0)
+                    lines.insert("Simulated night. Not a recorded night. Not a sleep-apnea index.", at: 0)
                 }
                 kpiLines = lines
             }
@@ -255,6 +272,14 @@ enum ClinicalReportGenerator {
 
     // MARK: - Drawing
 
+    /// Decimal FICR id with `MAM-XXXX` beside it.
+    private static func deviceIdWithPod(_ decimal: String) -> String {
+        let trimmed = decimal.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "—" }
+        guard let pod = DeviceType.podLabel(decimalId: trimmed) else { return trimmed }
+        return "\(trimmed)  \(pod)"
+    }
+
     private static func drawHeader(
         banner: String,
         title: String,
@@ -277,7 +302,7 @@ enum ClinicalReportGenerator {
             ("Date of Study", studyStr),
             ("App", payload.appVersion.isEmpty ? "—" : payload.appVersion),
             ("Firmware", payload.firmwareVersion.isEmpty ? "—" : payload.firmwareVersion),
-            ("Device ID", payload.deviceId.isEmpty ? "—" : payload.deviceId)
+            ("Device ID", deviceIdWithPod(payload.deviceId))
         ]
         if !payload.clinicianSyncCode.isEmpty {
             headerLines.append(("Clinician Sync Code", payload.clinicianSyncCode.uppercased()))
@@ -372,7 +397,10 @@ enum ClinicalReportGenerator {
         while i < timeline.count {
             let st = timeline[i].state
             var j = i + 1
-            while j < timeline.count && timeline[j].state == st { j += 1 }
+            while j < timeline.count && timeline[j].state == st {
+                if timeline[j].elapsedS - timeline[j - 1].elapsedS > OvernightStateClassifier.gapBreakS { break }
+                j += 1
+            }
             let x0 = plot.minX + CGFloat((timeline[i].elapsedS - t0) / span) * plot.width
             let x1 = plot.minX + CGFloat((timeline[j - 1].elapsedS - t0) / span) * plot.width
             if let row = order.firstIndex(of: st) {
@@ -522,7 +550,33 @@ enum ClinicalReportGenerator {
         }
     }
 
+    /// A night chart is a few hundred points wide. Drawing every 1 Hz sample makes a path per second.
+    private static func downsampleForChart(_ timeline: [OvernightTimelinePoint], maxPoints: Int = 1600) -> [OvernightTimelinePoint] {
+        guard timeline.count > maxPoints, maxPoints > 1 else { return timeline }
+        let bucket = Double(timeline.count) / Double(maxPoints)
+        var out: [OvernightTimelinePoint] = []
+        out.reserveCapacity(maxPoints * 2)
+        var index = 0
+        var bucketIndex = 0.0
+        while index < timeline.count {
+            bucketIndex += bucket
+            let end = min(timeline.count, max(index + 1, Int(bucketIndex)))
+            var low = timeline[index]
+            for point in timeline[(index + 1)..<end] where point.ir < low.ir {
+                low = point
+            }
+            out.append(low)
+            let last = timeline[end - 1]
+            if last.elapsedS != low.elapsedS {
+                out.append(last)
+            }
+            index = end
+        }
+        return out
+    }
+
     private static func drawSmokingGun(in rect: CGRect, timeline: [OvernightTimelinePoint]) {
+        let timeline = downsampleForChart(timeline)
         UIColor.systemGray6.setFill()
         UIBezierPath(roundedRect: rect, cornerRadius: 6).fill()
         let top = CGRect(x: rect.minX + 8, y: rect.minY + 8, width: rect.width - 16, height: (rect.height - 24) / 2)
@@ -541,11 +595,19 @@ enum ClinicalReportGenerator {
         let irMin = (irs.min() ?? 0)
         let irMax = max(irMin + 1, irs.max() ?? 1)
         let irPath = UIBezierPath()
+        var irPenDown = false
         for (i, p) in timeline.enumerated() {
+            if i > 0, p.elapsedS - timeline[i - 1].elapsedS > OvernightStateClassifier.gapBreakS {
+                irPenDown = false
+            }
             let px = x(p.elapsedS, in: top)
             let py = top.maxY - CGFloat((p.ir - irMin) / (irMax - irMin)) * top.height
-            if i == 0 { irPath.move(to: CGPoint(x: px, y: py)) }
-            else { irPath.addLine(to: CGPoint(x: px, y: py)) }
+            if irPenDown {
+                irPath.addLine(to: CGPoint(x: px, y: py))
+            } else {
+                irPath.move(to: CGPoint(x: px, y: py))
+                irPenDown = true
+            }
         }
         colorIR.setStroke()
         irPath.lineWidth = 1
@@ -563,16 +625,27 @@ enum ClinicalReportGenerator {
 
         // SpO2 rail
         let spo2Path = UIBezierPath()
+        var spo2PenDown = false
         for (i, p) in timeline.enumerated() {
+            let gap = i > 0 && p.elapsedS - timeline[i - 1].elapsedS > OvernightStateClassifier.gapBreakS
+            guard p.spo2.isFinite, !gap else {
+                spo2PenDown = false
+                continue
+            }
             let px = x(p.elapsedS, in: bot)
             let py = bot.maxY - CGFloat((min(100, max(84, p.spo2)) - 84) / 16.0) * bot.height
-            if i == 0 { spo2Path.move(to: CGPoint(x: px, y: py)) }
-            else { spo2Path.addLine(to: CGPoint(x: px, y: py)) }
+            if spo2PenDown {
+                spo2Path.addLine(to: CGPoint(x: px, y: py))
+            } else {
+                spo2Path.move(to: CGPoint(x: px, y: py))
+                spo2PenDown = true
+            }
         }
-        // Shade SASHB zone
         for i in 1..<timeline.count {
             let a = timeline[i - 1]
             let b = timeline[i]
+            guard a.spo2.isFinite, b.spo2.isFinite else { continue }
+            guard b.elapsedS - a.elapsedS <= OvernightStateClassifier.gapBreakS else { continue }
             if a.spo2 < 90 || b.spo2 < 90 {
                 let x0 = x(a.elapsedS, in: bot)
                 let x1 = x(b.elapsedS, in: bot)
@@ -688,14 +761,31 @@ enum ClinicalReportGenerator {
         }
         if !nightSamples.isEmpty {
             items.append(try ResearchRawDataExport.writeNightReportCSV(
-                samples: nightSamples,
+                samples: thinNightSamplesToOneHertz(nightSamples),
                 nightDate: payload.dateOfStudy
             ))
         }
         if let csv = calibrationRawCSV, FileManager.default.fileExists(atPath: csv.path) {
             items.append(csv)
         }
+        if let sounds = SleepSoundMonitor.shareFileURL() {
+            items.append(sounds)
+        }
         return items
+    }
+
+    /// Mail and WhatsApp drop a multi-hour 50 Hz file. One row per second is the attachment.
+    private static func thinNightSamplesToOneHertz(_ samples: [NightReportSample]) -> [NightReportSample] {
+        var last = Int64.min
+        var out: [NightReportSample] = []
+        out.reserveCapacity(samples.count / 50 + 1)
+        for sample in samples.sorted(by: { $0.timestamp < $1.timestamp }) {
+            let second = Int64(sample.timestamp.timeIntervalSince1970)
+            if second == last { continue }
+            last = second
+            out.append(sample)
+        }
+        return out
     }
 
     static func writeOralableRaw50HzCSV(samples: [SensorData], to url: URL, isManualOverride: Bool = false) throws {

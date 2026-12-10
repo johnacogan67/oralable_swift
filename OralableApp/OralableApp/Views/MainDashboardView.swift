@@ -20,7 +20,6 @@ struct MainDashboardView: View {
     @EnvironmentObject var firstLaunchManager: FirstLaunchManager
 
     @State private var showTemporalisFitGuide = false
-    @State private var showOvernightNotice = false
 
     private var rev10PrimaryConnected: Bool {
         guard deviceManagerAdapter.isConnected,
@@ -72,6 +71,11 @@ struct MainDashboardView: View {
                         .font(designSystem.typography.bodySmall)
                         .foregroundColor(designSystem.colors.textSecondary)
 
+                    BeaconNightControls(
+                        startEnabled: overnightSessionAllowed && rev10PrimaryConnected,
+                        disabledReason: overnightDisabledReason
+                    )
+
                     if let cal = sessionHistoryStore.temporalisSleepCalibration {
                         Text("Last calibration: \(cal.completedAt.formatted(date: .abbreviated, time: .shortened)), baseline \(String(format: "%.2f", cal.baselineVoltage)) V")
                             .font(designSystem.typography.caption)
@@ -94,25 +98,6 @@ struct MainDashboardView: View {
 
                     if !rev10PrimaryConnected {
                         Text("Connect your MAM as the primary device to run the fit guide.")
-                            .font(designSystem.typography.caption)
-                            .foregroundColor(designSystem.colors.textSecondary)
-                    }
-
-                    Button {
-                        showOvernightNotice = true
-                    } label: {
-                        Label("Start overnight session", systemImage: "moon.stars.fill")
-                            .font(designSystem.typography.labelMedium)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(overnightSessionAllowed ? designSystem.colors.success.opacity(0.2) : designSystem.colors.gray200)
-                            .foregroundColor(overnightSessionAllowed ? designSystem.colors.textPrimary : designSystem.colors.textDisabled)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
-                    .disabled(!overnightSessionAllowed)
-
-                    if !overnightSessionAllowed {
-                        Text("Complete the Temporalis fit guide and calibration for this headset before starting an overnight session.")
                             .font(designSystem.typography.caption)
                             .foregroundColor(designSystem.colors.textSecondary)
                     }
@@ -179,18 +164,15 @@ struct MainDashboardView: View {
             .environmentObject(sensorDataProcessor)
             .environmentObject(firstLaunchManager)
         }
-        .alert("Overnight session", isPresented: $showOvernightNotice) {
-            Button("Cancel", role: .cancel) {}
-            Button("Start (worn mode)") {
-                startOvernightWithWornPlacement()
-            }
-        } message: {
-            Text("Sets placement to Worn on temple. Pad or tape the clip on the temple (no headband). Keep the phone nearby while BLE stays connected.")
-        }
     }
 
-    private func startOvernightWithWornPlacement() {
-        deviceManager.applyWornPlacementForBodySession()
-        Logger.shared.info("[MainDashboardView] Overnight started — placement set to Worn on temple")
+    private var overnightDisabledReason: String? {
+        if !rev10PrimaryConnected {
+            return "Connect the MAM before Start Night."
+        }
+        if !overnightSessionAllowed {
+            return "Complete the Temporalis fit guide and calibration for this headset before starting an overnight session."
+        }
+        return nil
     }
 }

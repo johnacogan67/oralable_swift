@@ -63,6 +63,10 @@ struct ShareView: View {
     @State private var shareProgress: String = ""
     @State private var exportType: ExportType = .events
     @State private var overnightReport: OvernightNightReportBuilder.Result?
+    @State private var isPreparingNight = false
+    @State private var isExportingNight = false
+    @State private var nightLoad: Task<OvernightNightReportBuilder.Result, Never>?
+    @State private var nightToken = 0
 
     var body: some View {
         NavigationStack {
@@ -76,6 +80,8 @@ struct ShareView: View {
                     || dependencies.sessionHistoryStore.protocolASetupExport != nil {
                     protocolASetupSection
                 }
+
+                seenSampleSection
 
                 // Share CSV section - ALWAYS SHOWN
                 shareCSVSection
@@ -128,6 +134,36 @@ struct ShareView: View {
         }
     }
 
+    // MARK: - Seen samples (parser file)
+    private var seenSampleSection: some View {
+        Section {
+            exportActionRow(
+                title: "Share seen-sample file",
+                subtitle: "Red, infrared, green, and accel, written as each packet arrives.",
+                systemImage: "waveform.path.ecg",
+                isBusy: isSharing,
+                action: shareSeenSampleFile
+            )
+        } header: {
+            Text("Night file")
+        } footer: {
+            Text("This is the file to send after a night. It is under On My iPhone → MAM Diagnostics → SeenSamples.")
+        }
+    }
+
+    private func shareSeenSampleFile() {
+        SeenSampleLog.shared.flush()
+        guard let url = SeenSampleLog.shared.fileURL() else {
+            errorMessage = "No seen-sample file yet. Connect the clip and wait for packets."
+            showError = true
+            return
+        }
+        if !SharePresentationSupport.presentShareSheet(items: [url]) {
+            errorMessage = "The share sheet did not open. Tap Share seen-sample file again."
+            showError = true
+        }
+    }
+
     // MARK: - Share CSV Section
     private var shareCSVSection: some View {
         Section {
@@ -169,8 +205,7 @@ struct ShareView: View {
             let eventCount = dependencies.dashboardViewModel.currentEventSession?.eventCount ?? 0
             return Text("Export \(eventCount) detected events (fast, small file)")
         case .continuous:
-            let recordCount = sensorDataProcessor.sensorDataHistory.count
-            return Text("In-memory dump: \(recordCount) samples (~3 min at 50 Hz). For a Beacon night use Clinical report → Export night pack.")
+            return Text("Sends the seen-sample file: every red, infrared, green, and accel sample parsed this launch.")
         }
     }
 
@@ -429,7 +464,7 @@ struct ShareView: View {
             if featureFlags.showOvernightHypnogram {
                 VStack(alignment: .leading, spacing: designSystem.spacing.sm) {
                     Text(overnightReport?.isSimulated == true
-                        ? "Simulated night. Device labels only — not a recorded night. Not AHI."
+                        ? "Simulated night. Device labels only — not a recorded night. Not a sleep-apnea index."
                         : "State hypnogram — very useful overnight measure")
                         .font(designSystem.typography.bodySmall)
                         .foregroundColor(designSystem.colors.textSecondary)
@@ -446,6 +481,15 @@ struct ShareView: View {
                 ))
             }
 
+            if isPreparingNight || isExportingNight {
+                HStack(spacing: designSystem.spacing.sm) {
+                    ProgressView()
+                    Text(isExportingNight ? "Writing the PDF and EDF" : "Reading the night")
+                        .font(designSystem.typography.bodySmall)
+                        .foregroundColor(designSystem.colors.textSecondary)
+                }
+            }
+
             Button(action: exportClinicalTemporalisPDF) {
                 HStack {
                     Image(systemName: "doc.richtext")
@@ -455,7 +499,7 @@ struct ShareView: View {
                         Text("Export night pack — Clinical Temporalis PDF")
                             .font(designSystem.typography.body)
                             .foregroundColor(designSystem.colors.textPrimary)
-                        Text("PDF + full-night CSV (flush rebuilt). Beacon ≥4 h. Wellness — not AHI.")
+                        Text("PDF, 50 Hz EDF+ (red, IR, green, accel), and a frame-gap sidecar. Phone stays linked. Wellness — not a diagnosis.")
                             .font(designSystem.typography.captionSmall)
                             .foregroundColor(designSystem.colors.textSecondary)
                     }
@@ -465,13 +509,14 @@ struct ShareView: View {
                 }
             }
             .buttonStyle(PlainButtonStyle())
+            .disabled(isExportingNight)
         } header: {
             Text("Clinical report")
         }
     }
 
-    private func refreshOvernightReport() {
-        overnightReport = OvernightNightReportBuilder.build(
+    private func nightRequest() -> OvernightNightReportBuilder.Request {
+        OvernightNightReportBuilder.capture(
             recordingSessionManager: dependencies.recordingSessionManager,
             automaticSessionStart: dependencies.deviceManager.automaticRecordingSession?.sessionStartTime,
             liveHistory: sensorDataProcessor.sensorDataHistory,
@@ -480,62 +525,111 @@ struct ShareView: View {
         )
     }
 
-    private func exportClinicalTemporalisPDF() {
-        let built = OvernightNightReportBuilder.build(
-            recordingSessionManager: dependencies.recordingSessionManager,
-            automaticSessionStart: dependencies.deviceManager.automaticRecordingSession?.sessionStartTime,
-            liveHistory: sensorDataProcessor.sensorDataHistory,
-            sessionHistoryStore: dependencies.sessionHistoryStore,
-            tfiPercent: dependencies.deviceManagerAdapter.temporalisFatigueIndexPercent
-        )
-        overnightReport = built
-        let hourly = built.hourlySegments
-        let r = ClinicalReportGenerator.smokingGunCorrelation(hourly: hourly)
-        let sessionStart = built.window.start
-        let analysis = built.analysis
+    private func refreshOvernightReport() {
+        let request = nightRequest()
+        isPreparingNight = true
+        nightToken += 1
+        let token = nightToken
+        let task = Task { await OvernightNightReportBuilder.buildCached(request) }
+        nightLoad = task
+        Task {
+            let result = await task.value
+            guard token == nightToken else { return }
+            overnightReport = result
+            isPreparingNight = false
+        }
+    }
 
+    private func exportClinicalTemporalisPDF() {
+        guard !isExportingNight else { return }
+        isExportingNight = true
+        let request = nightRequest()
+        let ready = isPreparingNight ? nil : overnightReport
+        let pending = nightLoad
+        let tail = sensorDataProcessor.sensorDataHistory
         let shareOn = featureFlags.showCloudKitShare || featureFlags.showShareWithProfessional
         let sync = shareOn ? shareCode.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-        let payload = ClinicalReportPayload(
-            patient: .loadFromUserDefaults(),
-            patientName: dependencies.authenticationManager.displayName,
-            dateOfStudy: sessionStart,
-            clinicianSyncCode: sync,
-            spO2ClenchCorrelation: r,
-            tfiPercent: built.tfiPercent,
-            generatedAt: Date(),
-            hourlySegments: hourly,
-            nightAnalysis: analysis,
-            isSimulated: built.isSimulated,
-            appVersion: Bundle.main.mamAppVersionStamp,
-            firmwareVersion: dependencies.deviceManager.primaryFirmwareVersion() ?? "",
-            deviceId: dependencies.deviceManager.primaryMAMDeviceId() ?? "",
-            heartSummary: built.heartSummaryLine
-        )
-        do {
-            var calURL: URL?
-            if let name = dependencies.sessionHistoryStore.temporalisSleepCalibration?.rawCalibrationCSVFileName {
-                calURL = try? SessionHistoryStore.researchCalibrationURL(fileName: name)
+        let patientName = dependencies.authenticationManager.displayName
+        let appVersion = Bundle.main.mamAppVersionStamp
+        let firmware = dependencies.deviceManager.primaryFirmwareVersion() ?? ""
+        let deviceId = dependencies.deviceManager.primaryMAMDeviceId() ?? ""
+        var calURL: URL?
+        if let name = dependencies.sessionHistoryStore.temporalisSleepCalibration?.rawCalibrationCSVFileName {
+            calURL = try? SessionHistoryStore.researchCalibrationURL(fileName: name)
+        }
+        Task {
+            let built: OvernightNightReportBuilder.Result
+            if let ready {
+                built = ready
+            } else if let pending {
+                built = await pending.value
+            } else {
+                built = await OvernightNightReportBuilder.buildCached(request)
             }
-            let items = try ClinicalReportGenerator.writeResearchShareItems(
-                payload: payload,
-                calibrationRawCSV: calURL,
-                includeEventCSV: analysis != nil,
-                nightSamples: built.samples
+            overnightReport = built
+            isPreparingNight = false
+            let payload = ClinicalReportPayload(
+                patient: .loadFromUserDefaults(),
+                patientName: patientName,
+                dateOfStudy: built.window.start,
+                clinicianSyncCode: sync,
+                spO2ClenchCorrelation: ClinicalReportGenerator.smokingGunCorrelation(hourly: built.hourlySegments),
+                tfiPercent: built.tfiPercent,
+                generatedAt: Date(),
+                hourlySegments: built.hourlySegments,
+                nightAnalysis: built.analysis,
+                isSimulated: built.isSimulated,
+                appVersion: appVersion,
+                firmwareVersion: firmware,
+                deviceId: deviceId,
+                heartSummary: built.heartSummaryLine,
+                morningCheckIn: BeaconNightFiles.latest()
             )
-            SharePresentationSupport.presentShareSheet(items: items)
-            if analysis == nil {
-                errorMessage =
-                    "PDF exported with hourly rollups only. No sample stream found for bout-level charts — keep recording, or wait for memory-flush CSVs."
-                showError = true
-            } else if !built.isBeaconFeasible {
-                errorMessage =
-                    "Night pack exported. Wear \(built.wearHoursText). Beacon evaluable is ≥4 h (6 h better). This night still counts for QC if you send the PDF."
+            let samples = built.samples
+            let includeEvents = built.analysis != nil
+            do {
+                var items = try await Task.detached(priority: .userInitiated) {
+                    var urls = try ClinicalReportGenerator.writeResearchShareItems(
+                        payload: payload,
+                        calibrationRawCSV: calURL,
+                        includeEventCSV: includeEvents,
+                        nightSamples: samples
+                    )
+                    if let pack = await PaperARawExport.writeNightPack(tail: tail) {
+                        urls.append(pack.edf)
+                        urls.append(pack.sidecar)
+                    }
+                    return urls
+                }.value
+                SeenSampleLog.shared.flush()
+                if let seen = SeenSampleLog.shared.fileURL() {
+                    items.append(seen)
+                }
+                if let meta = BeaconNightFiles.latestFileURL() {
+                    items.append(meta)
+                }
+                let note: String?
+                if built.analysis == nil {
+                    note = "PDF exported with hourly rollups only. No sample stream found for bout-level charts — keep recording, or wait for memory-flush CSVs."
+                } else if !built.isBeaconFeasible {
+                    note = "Night pack exported. Wear \(built.wearHoursText). Beacon evaluable is ≥4 h (6 h better). This night still counts for QC if you send the PDF."
+                } else {
+                    note = nil
+                }
+                let presented = SharePresentationSupport.presentShareSheet(items: items) {
+                    guard let note else { return }
+                    errorMessage = note
+                    showError = true
+                }
+                if !presented {
+                    errorMessage = "The share sheet did not open. Tap Export night pack again."
+                    showError = true
+                }
+            } catch {
+                errorMessage = error.localizedDescription
                 showError = true
             }
-        } catch {
-            errorMessage = error.localizedDescription
-            showError = true
+            isExportingNight = false
         }
     }
 
@@ -776,6 +870,21 @@ struct ShareView: View {
     /// This is O(n) instead of O(n²) for string operations
     /// Only exports columns for metrics that have visible dashboard cards
     private func generateCSVFileOptimized() async -> URL? {
+        // The seen-sample file is the full parse stream. Prefer it over the short RAM ring.
+        SeenSampleLog.shared.flush()
+        if let seen = SeenSampleLog.shared.fileURL() {
+            Logger.shared.info("[ShareView] CSV share from seen-sample file: \(seen.lastPathComponent)")
+            return seen
+        }
+
+        // Spill the live ring, then build the Documents file from every flush plus the tail.
+        await AutoFlushService.shared.flushNow()
+        let tail = await MainActor.run { sensorDataProcessor.sensorDataHistory }
+        if let archived = NightArchive.writeHistoryCSV(tail: tail, force: true) {
+            Logger.shared.info("[ShareView] CSV share from night archive: \(archived.lastPathComponent)")
+            return archived
+        }
+
         // Snapshot history on the main actor to avoid racing the UI/Combine thread.
         let sensorData = await MainActor.run { sensorDataProcessor.sensorDataHistory }
         let totalCount = sensorData.count

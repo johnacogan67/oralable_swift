@@ -105,6 +105,70 @@ enum OvernightStateClassifier {
     static let recoveryMaxS = 30.0
     static let recoveryDropPctMax = 8.0
     static let spo2HypoxiaThreshold = 90.0
+    /// Values at or below this floor are the estimator clamp, not a blood-oxygen reading.
+    static let spo2Floor = OralableCore.AlgorithmSpec.spo2ClampMin
+    /// Same cap the wear clock uses. A longer step is a radio gap, not time in a state.
+    static let gapBreakS = 1.0
+    /// Infrared under this fraction of the recent baseline, held for `liftOffHoldS`, is the pod leaving the skin.
+    static let liftOffFraction = 0.40
+    static let liftOffBaselineS = 30.0
+    static let liftOffHoldS = 2.0
+    static let liftOffRecoverFraction = 0.80
+
+    static func usableOxygen(_ value: Double) -> Bool {
+        value.isFinite && value > spo2Floor && value <= 100
+    }
+
+    /// True where infrared has fallen below 40% of the previous 30 s and stayed there for 2 s.
+    /// The 9 Dec night fell from about 384,000 to 85,000 at 00:10 while the skin reading was still 37 °C.
+    static func liftOffMask(ir: [Double], elapsedS: [Double]) -> [Bool] {
+        let n = ir.count
+        var off = [Bool](repeating: false, count: n)
+        var window: [(t: Double, v: Double)] = []
+        var dropStart: Int?
+        var latched = false
+        var latchedBaseline = 0.0
+
+        func baselineNow() -> Double {
+            if latched { return latchedBaseline }
+            guard window.count >= 5 else { return .nan }
+            let values = window.map(\.v).sorted()
+            return values[values.count / 2]
+        }
+
+        for i in 0..<n {
+            let t = elapsedS[i]
+            let v = ir[i]
+            window.removeAll { t - $0.t > liftOffBaselineS }
+            let baseline = baselineNow()
+            let collapsed = baseline.isFinite && baseline >= 1_000 && v.isFinite && v < liftOffFraction * baseline
+            if collapsed {
+                if dropStart == nil { dropStart = i }
+                let held = t - elapsedS[dropStart ?? i] >= liftOffHoldS
+                if held {
+                    if !latched {
+                        latched = true
+                        latchedBaseline = baseline
+                        if let start = dropStart {
+                            for j in start...i { off[j] = true }
+                        }
+                    }
+                    off[i] = true
+                }
+            } else {
+                dropStart = nil
+                if latched, v.isFinite, v >= liftOffRecoverFraction * latchedBaseline {
+                    latched = false
+                } else if latched {
+                    off[i] = true
+                }
+                if !latched, v.isFinite, v >= 1_000 {
+                    window.append((t, v))
+                }
+            }
+        }
+        return off
+    }
 
     /// Classify at ~classifyHz, return analysis with ~timelineHz for charts.
     static func analyze(
@@ -140,11 +204,15 @@ enum OvernightStateClassifier {
             let s = sorted[src]
             elapsed[k] = elapsedAll[src]
             ir[k] = s.ir
-            spo2[k] = s.spo2.isFinite && s.spo2 > 0 ? min(100, max(85, s.spo2)) : 97.0
+            spo2[k] = usableOxygen(s.spo2) ? min(100, s.spo2) : .nan
             ax[k] = s.accelX
             ay[k] = s.accelY
             az[k] = s.accelZ
             onSkin[k] = SensorCorroboration.isLikelyOnSkin(temperatureC: s.temperature)
+        }
+        let lifted = liftOffMask(ir: ir, elapsedS: elapsed)
+        for k in 0..<n where lifted[k] {
+            onSkin[k] = false
         }
 
         let irV = normalizeIrDcToVolts(ir)
@@ -169,7 +237,7 @@ enum OvernightStateClassifier {
             dropPct: dropPct,
             motionPower: motionPower
         )
-        // Soft temp gate: off-skin samples (finite temp outside 32–38 °C) → quiet, no wear credit.
+        // Off skin: temperature outside 32–42 °C, or infrared collapsed below 40% of the recent baseline.
         for i in 0..<states.count where !onSkin[i] {
             states[i] = .quiet
         }
@@ -326,12 +394,13 @@ enum OvernightStateClassifier {
             let drop = dropPct[i] > irDcDropThresholdPct
             let stable = motionPower[i] <= phasicThresh
             let high = motionPower[i] > phasicThresh
-            let spo2Ok = spo2Pct[i] >= rescueSpo2Threshold
-            if drop && spo2Pct[i] < rescueSpo2Threshold {
+            let oxygen = usableOxygen(spo2Pct[i])
+            let spo2Ok = oxygen && spo2Pct[i] >= rescueSpo2Threshold
+            if drop && oxygen && spo2Pct[i] < rescueSpo2Threshold {
                 out[i] = .rescue
-            } else if high && spo2Ok {
+            } else if high && (spo2Ok || !oxygen) {
                 out[i] = .phasic
-            } else if drop && stable && spo2Ok {
+            } else if drop && stable && (spo2Ok || !oxygen) {
                 out[i] = .tonic
             }
         }
@@ -363,6 +432,7 @@ enum OvernightStateClassifier {
             let dropAtEnd = dropPct[j - 1].isFinite ? dropPct[j - 1] : 0
             var k = j
             while k < n {
+                if elapsedS[k] - elapsedS[k - 1] > gapBreakS { break }
                 if active.contains(out[k]) || out[k] != .quiet { break }
                 let t = elapsedS[k]
                 if t - tEnd > recoveryMaxS { break }
@@ -400,7 +470,7 @@ enum OvernightStateClassifier {
             }
             let state = states[i]
             var j = i + 1
-            while j < n && states[j] == state { j += 1 }
+            while j < n && states[j] == state && elapsedS[j] - elapsedS[j - 1] <= gapBreakS { j += 1 }
             let start = elapsedS[i]
             let end = elapsedS[j - 1]
             let winSpo2 = Array(spo2[i..<j]).filter { $0.isFinite }
@@ -412,7 +482,7 @@ enum OvernightStateClassifier {
             var recoveryS = 0.0
             if [.tonic, .phasic, .rescue].contains(state), j < n {
                 var k = j
-                while k < n && states[k] == .recovery { k += 1 }
+                while k < n && states[k] == .recovery && elapsedS[k] - elapsedS[k - 1] <= gapBreakS { k += 1 }
                 if k > j {
                     recoveryS = elapsedS[k - 1] - elapsedS[j]
                 }
@@ -477,7 +547,7 @@ enum OvernightStateClassifier {
         let rescueBouts = bouts.filter { $0.state == .rescue }
         let recoveryAfter = rescueBouts.map(\.recoveryS).filter { $0 > 0 }
         let spo2Ok: [Double] = zip(spo2, onSkin).compactMap { value, skin in
-            skin && value.isFinite ? value : nil
+            skin && usableOxygen(value) ? value : nil
         }
 
         var sashb = 0.0
@@ -486,7 +556,7 @@ enum OvernightStateClassifier {
                 guard i < onSkin.count, onSkin[i] else { continue }
                 let dt = min(1.0, max(0, elapsedS[i] - elapsedS[i - 1]))
                 let p = spo2[i]
-                if p < spo2HypoxiaThreshold {
+                if usableOxygen(p), p < spo2HypoxiaThreshold {
                     sashb += (spo2HypoxiaThreshold - p) * dt
                 }
             }
@@ -534,7 +604,7 @@ enum OvernightStateClassifier {
             case .rescue: bucket.rescue += m
             case .recovery: bucket.recovery += m
             }
-            if i < onSkin.count, onSkin[i], spo2[i] < spo2HypoxiaThreshold {
+            if i < onSkin.count, onSkin[i], usableOxygen(spo2[i]), spo2[i] < spo2HypoxiaThreshold {
                 bucket.sashb += (spo2HypoxiaThreshold - spo2[i]) * dts[i]
             }
             byHour[h] = bucket

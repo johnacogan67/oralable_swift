@@ -28,7 +28,7 @@ final class OnboardingUITests: XCTestCase {
         app.launch()
 
         // Logo should be visible
-        let logo = app.images["MAMMark"]
+        let logo = app.staticTexts["MAMMark"]
         if logo.waitForExistence(timeout: 5) {
             XCTAssertTrue(logo.exists, "App logo should be visible on onboarding")
         }

@@ -46,7 +46,8 @@ struct BLEBackgroundWorkerConfig {
     var pauseOnBluetoothOff: Bool = true
 
     /// Max attempts while a recording session is active (effectively unlimited).
-    static let recordingSessionMaxAttempts = 999
+    /// Overnight link drops keep retrying. The short backoff between tries stays.
+    static let recordingSessionMaxAttempts = Int.max
     /// Max attempts while off-body on charger (Qi soak / background reconnect).
     static let offBodyChargerMaxAttempts = 15
 
@@ -484,14 +485,22 @@ final class BLEBackgroundWorker: ObservableObject {
 
     /// Handle reconnection timeout
     private func handleReconnectionTimeout(for peripheralId: UUID, peripheral: CBPeripheral, attempt: Int) {
-        // A recording session must keep one CoreBluetooth connect outstanding. Cancelling it
-        // drops the system wake, and the clean disconnect that follows used to wipe the next retry.
+        // Leaving the connect pending stalled the last night for 72 seconds. Cancel it
+        // and schedule the next try. The recording session has a large retry budget.
         if unlimitedReconnectActive {
             Logger.shared.info(
-                "[BLEBackgroundWorker] Connect still pending for \(peripheralId) after \(config.connectionTimeout)s; leaving it for iOS to finish"
+                "[BLEBackgroundWorker] Connect still pending for \(peripheralId) after \(config.connectionTimeout)s; cancelling and trying again"
             )
-            reconnectionStates[peripheralId]?.isActive = false
+            if let central = bleService as? BLECentralManager {
+                central.clearPendingConnection(for: peripheralId)
+            }
+            bleService?.disconnect(from: peripheral)
+            if var state = reconnectionStates[peripheralId] {
+                state.isActive = false
+                reconnectionStates[peripheralId] = state
+            }
             activeReconnections.remove(peripheralId)
+            scheduleReconnection(for: peripheralId, peripheral: peripheral, immediate: false)
             return
         }
 

@@ -17,6 +17,17 @@
 import SwiftUI
 import Combine
 
+// Same MAM palette as the patient app.
+enum MAMColor {
+    static let ink = Color(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 17.0 / 255.0)
+    static let paper = Color.white
+    static let greyLine = Color(red: 211.0 / 255.0, green: 211.0 / 255.0, blue: 211.0 / 255.0)
+    static let grey = Color(red: 158.0 / 255.0, green: 158.0 / 255.0, blue: 158.0 / 255.0)
+    static let red = Color(red: 200.0 / 255.0, green: 16.0 / 255.0, blue: 46.0 / 255.0)
+    static let wellness = Color(red: 21.0 / 255.0, green: 122.0 / 255.0, blue: 69.0 / 255.0)
+    static let medical = Color(red: 26.0 / 255.0, green: 78.0 / 255.0, blue: 137.0 / 255.0)
+}
+
 // MARK: - Main Design System
 
 class DesignSystem: ObservableObject {
@@ -49,39 +60,42 @@ extension DesignSystem {
 
 struct ColorSystem {
     let textPrimary = Color.primary
-    let textSecondary = Color.secondary
-    let textTertiary = Color(UIColor.tertiaryLabel)
-    let textDisabled = Color(UIColor.quaternaryLabel)
+    let textSecondary = MAMColor.grey
+    let textTertiary = MAMColor.grey
+    let textDisabled = MAMColor.greyLine
 
     let backgroundPrimary = Color(UIColor.systemBackground)
     let backgroundSecondary = Color(UIColor.secondarySystemBackground)
     let backgroundTertiary = Color(UIColor.tertiarySystemBackground)
     let backgroundGrouped = Color(UIColor.systemGroupedBackground)
 
-    let primaryBlack = Color.black
-    let primaryWhite = Color.white
+    let primaryBlack = MAMColor.ink
+    let primaryWhite = MAMColor.paper
 
-    let gray50 = Color(UIColor.systemGray6)
-    let gray100 = Color(UIColor.systemGray5)
-    let gray200 = Color(UIColor.systemGray4)
-    let gray300 = Color(UIColor.systemGray3)
-    let gray400 = Color(UIColor.systemGray2)
-    let gray500 = Color(UIColor.systemGray)
+    let gray50 = MAMColor.paper
+    let gray100 = MAMColor.paper
+    let gray200 = MAMColor.greyLine
+    let gray300 = MAMColor.greyLine
+    let gray400 = MAMColor.grey
+    let gray500 = MAMColor.grey
 
-    let border = Color(UIColor.separator)
-    let divider = Color(UIColor.separator)
+    let border = MAMColor.greyLine
+    let divider = MAMColor.greyLine
 
-    let info = Color.blue
-    let warning = Color.orange
-    let error = Color.red
-    let success = Color.green
+    let info = MAMColor.ink
+    let warning = MAMColor.red
+    let error = MAMColor.red
+    let success = MAMColor.wellness
+    let secondary = MAMColor.red
+    let wellness = MAMColor.wellness
+    let medical = MAMColor.medical
 
-    let muscleActivity = Color.purple
-    let movement = Color.blue
-    let heartRate = Color.red
-    let battery = Color.green
-    let temperature = Color.orange
-    let oralWellness = Color.purple  // Primary wellness metric color
+    let muscleActivity = MAMColor.ink
+    let movement = MAMColor.grey
+    let heartRate = MAMColor.red
+    let battery = MAMColor.grey
+    let temperature = MAMColor.grey
+    let oralWellness = MAMColor.wellness
 
     let shadow = Color.black.opacity(0.1)
 }

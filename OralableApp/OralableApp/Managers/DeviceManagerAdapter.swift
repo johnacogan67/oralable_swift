@@ -161,6 +161,15 @@ final class DeviceManagerAdapter: ObservableObject, BLEManagerProtocol {
                             self.applyStreamingHistoryRows(oral: oral, anr: anr)
                             self.deviceManager.appendBatchToUnifiedSensorStream(allNew)
                         }
+                        let seat = DeviceManagerAdapter.biometricSampleArrays(from: flat)
+                        self.deviceManager.feedBeaconSeat(
+                            ir: seat.ir,
+                            red: seat.red,
+                            ax: seat.ax,
+                            ay: seat.ay,
+                            az: seat.az,
+                            tempC: self.temperature
+                        )
                     }
 
                     let arrays = DeviceManagerAdapter.biometricSampleArrays(from: flat)
@@ -410,8 +419,13 @@ final class DeviceManagerAdapter: ObservableObject, BLEManagerProtocol {
         return best
     }
 
-    /// Aligns PPG triplets deterministically.
-    /// Prefer hardware `frameNumber` when present; fall back to tight time-buckets.
+    /// One PPG sample is one timestamp. A notify frame holds 20 samples that share `frameNumber`.
+    /// Keying the bucket on that counter collapsed a packet to one row.
+    nonisolated static func ppgSampleKey(_ reading: SensorReading) -> Int64 {
+        Int64((reading.timestamp.timeIntervalSinceReferenceDate * 1000.0).rounded())
+    }
+
+    /// Aligns PPG triplets deterministically by sample time.
     /// Carries last known accel sample per PPG row.
     nonisolated private static func biometricSampleArrays(from readings: [SensorReading]) -> (
         ir: [Double], red: [Double], green: [Double], ax: [Double], ay: [Double], az: [Double]
@@ -453,10 +467,7 @@ final class DeviceManagerAdapter: ObservableObject, BLEManagerProtocol {
             case .accelerometerZ:
                 lastAz = r.value
             case .ppgRed, .ppgInfrared, .ppgGreen:
-                let key: Int64 = {
-                    if let frame = r.frameNumber { return Int64(frame) }
-                    return Int64((r.timestamp.timeIntervalSinceReferenceDate * 10_000.0).rounded())
-                }()
+                let key = ppgSampleKey(r)
                 if bucketKey != key {
                     flushBucket()
                     bucketKey = key
@@ -472,7 +483,7 @@ final class DeviceManagerAdapter: ObservableObject, BLEManagerProtocol {
     }
 
     /// One `SensorData` row per aligned PPG triplet in the batch (same bucketing as biometrics).
-    nonisolated private static func oralableSensorDataRows(
+    nonisolated static func oralableSensorDataRows(
         from readings: [SensorReading],
         heartRate: Int,
         heartRateQuality: Double,
@@ -490,17 +501,21 @@ final class DeviceManagerAdapter: ObservableObject, BLEManagerProtocol {
         var bucket: [SensorType: Double] = [:]
         var bucketKey: Int64?
         var bucketTime: Date?
+        var bucketFrame: UInt32?
+        var bucketGap: Int?
 
         func flushBucket() {
             defer {
                 bucket.removeAll(keepingCapacity: true)
                 bucketTime = nil
+                bucketFrame = nil
+                bucketGap = nil
             }
+            // Keep every triplet. Infrared can be small or negative; dropping those rows emptied a whole night.
             guard let irv = bucket[.ppgInfrared],
                   let redv = bucket[.ppgRed],
                   let greenv = bucket[.ppgGreen],
-                  let ts = bucketTime,
-                  irv > 100 else { return }
+                  let ts = bucketTime else { return }
 
             let hrData: HeartRateData? = heartRate > 0
                 ? HeartRateData(bpm: Double(heartRate), quality: heartRateQuality, timestamp: ts, hrvMs: hrvMs)
@@ -522,7 +537,9 @@ final class DeviceManagerAdapter: ObservableObject, BLEManagerProtocol {
                 battery: BatteryData(percentage: Int(batteryLevel), timestamp: ts),
                 heartRate: hrData,
                 spo2: spo2Data,
-                deviceType: .oralable
+                deviceType: .oralable,
+                ppgFrameCounter: bucketFrame,
+                ppgPacketGap: bucketGap
             )
             out.append(row)
         }
@@ -536,16 +553,15 @@ final class DeviceManagerAdapter: ObservableObject, BLEManagerProtocol {
             case .accelerometerZ:
                 lastAz = r.value
             case .ppgRed, .ppgInfrared, .ppgGreen:
-                let key: Int64 = {
-                    if let frame = r.frameNumber { return Int64(frame) }
-                    return Int64((r.timestamp.timeIntervalSinceReferenceDate * 10_000.0).rounded())
-                }()
+                let key = ppgSampleKey(r)
                 if bucketKey != key {
                     flushBucket()
                     bucketKey = key
                 }
                 bucket[r.sensorType] = r.value
                 bucketTime = r.timestamp
+                bucketFrame = r.frameNumber
+                bucketGap = r.ppgPacketGap
             default:
                 break
             }

@@ -52,16 +52,22 @@ extension OralableDevice {
         let frameCounter = result.frameCounter
         let samples = result.samples
 
-        // Track frame counter for packet loss detection (Fix 9)
+        // Packets skipped before this notify. A backwards counter (including a reset to 0) is -1.
+        var packetGap = 0
         if let lastFrame = lastPPGFrameCounter {
             let expectedFrame = lastFrame + 1
-            if frameCounter != expectedFrame && frameCounter != 0 {
-                let lost = frameCounter > expectedFrame ? Int(frameCounter - expectedFrame) : 0
-                ppgPacketsLost += lost
-                Logger.shared.warning("[OralableDevice] PPG frame gap: expected \(expectedFrame), got \(frameCounter), lost ~\(lost) packets (total: \(ppgPacketsLost))")
+            if frameCounter != expectedFrame {
+                if frameCounter > lastFrame {
+                    packetGap = Int(frameCounter - expectedFrame)
+                    ppgPacketsLost += packetGap
+                } else {
+                    packetGap = -1
+                }
+                Logger.shared.warning("[OralableDevice] PPG frame gap: expected \(expectedFrame), got \(frameCounter), gap \(packetGap) (total lost: \(ppgPacketsLost))")
             }
         }
         lastPPGFrameCounter = frameCounter
+        SeenSampleLog.shared.appendPPG(samples: samples, frame: frameCounter, packetGap: packetGap)
 
         // Update sample rate stats
         sampleRateStats.recordPacket(time: notificationTime, frameCounter: frameCounter)
@@ -82,7 +88,8 @@ extension OralableDevice {
                 value: Double(sample.red),
                 timestamp: sample.timestamp,
                 deviceId: deviceId,
-                frameNumber: frameCounter
+                frameNumber: frameCounter,
+                ppgPacketGap: packetGap
             )
 
             let irReading = SensorReading(
@@ -90,7 +97,8 @@ extension OralableDevice {
                 value: Double(sample.ir),
                 timestamp: sample.timestamp,
                 deviceId: deviceId,
-                frameNumber: frameCounter
+                frameNumber: frameCounter,
+                ppgPacketGap: packetGap
             )
 
             let greenReading = SensorReading(
@@ -98,7 +106,8 @@ extension OralableDevice {
                 value: Double(sample.green),
                 timestamp: sample.timestamp,
                 deviceId: deviceId,
-                frameNumber: frameCounter
+                frameNumber: frameCounter,
+                ppgPacketGap: packetGap
             )
 
             readings.append(redReading)
@@ -145,15 +154,18 @@ extension OralableDevice {
         let samples = result.samples
 
         // Track frame counter for packet loss detection
+        var packetGap = 0
         if let lastFrame = lastAccelFrameCounter {
             let expectedFrame = lastFrame + 1
             if frameCounter != expectedFrame && frameCounter != 0 {
                 let lost = frameCounter > expectedFrame ? Int(frameCounter - expectedFrame) : 0
+                packetGap = lost
                 accelPacketsLost += lost
                 Logger.shared.warning("[OralableDevice] Accel frame gap: expected \(expectedFrame), got \(frameCounter), lost ~\(lost) packets")
             }
         }
         lastAccelFrameCounter = frameCounter
+        SeenSampleLog.shared.appendAccel(samples: samples, frame: frameCounter, packetGap: packetGap)
 
         // Convert AccelerometerData to SensorReadings
         var readings: [SensorReading] = []
@@ -222,6 +234,7 @@ extension OralableDevice {
         }
 
         let tempCelsius = result.temperatureCelsius
+        SeenSampleLog.shared.appendTemperature(celsius: tempCelsius, frame: result.frameCounter, at: notificationTime)
 
         if shouldEmitTemperatureDebugLog(tempCelsius) {
             Logger.shared.debug("[OralableDevice] 🌡️ Temperature: \(String(format: "%.2f", tempCelsius))°C")
@@ -377,6 +390,7 @@ extension OralableDevice {
         }
 
         batteryLevel = displayed
+        SeenSampleLog.shared.appendBattery(percent: displayed, millivolts: millivolts.map(Int.init), at: Date())
 
         let reading = SensorReading(
             sensorType: .battery,

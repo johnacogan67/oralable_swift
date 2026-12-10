@@ -39,6 +39,8 @@
 	<string>MAM Diagnostics uses Bluetooth to connect to your MAM.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>MAM Diagnostics needs Bluetooth to connect to your MAM for heart rate, blood oxygen, and motion.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>MAM uses the microphone to mark snoring and tooth sounds during a night you agree to. It keeps the time and a label. It does not keep the recording, and it is not an apnea test.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>MAM Diagnostics uses the camera as a mirror to guide temple placement.</string>
 	<key>NSHealthShareUsageDescription</key>
@@ -62,7 +64,7 @@
 		<key>iCloud.com.jacdental.oralable.shared</key>
 		<dict>
 			<key>NSUbiquitousContainerName</key>
-			<string>Oralable Data</string>
+			<string>MAM Data</string>
 			<key>NSUbiquitousContainerIsDocumentScopePublic</key>
 			<true/>
 		</dict>
@@ -75,6 +77,7 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>
+		<string>audio</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

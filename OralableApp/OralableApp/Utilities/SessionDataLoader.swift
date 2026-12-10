@@ -34,6 +34,16 @@ class SessionDataLoader {
     
     // MARK: - Export File Info
     
+    /// Later of creation and modification, so a replaced night file sorts as newest.
+    private func exportStamp(for url: URL) -> (date: Date, size: Int64)? {
+        let keys: Set<URLResourceKey> = [.creationDateKey, .contentModificationDateKey, .fileSizeKey]
+        guard let values = try? url.resourceValues(forKeys: keys),
+              let fileSize = values.fileSize else { return nil }
+        let created = values.creationDate ?? .distantPast
+        let modified = values.contentModificationDate ?? created
+        return (max(created, modified), Int64(fileSize))
+    }
+
     /// Information about a ShareView export file
     struct ExportFileInfo {
         let url: URL
@@ -63,7 +73,7 @@ class SessionDataLoader {
     ///   - metricType: Filter by metric type
     /// - Returns: Array of HistoricalDataPoint objects
     func loadFromExportFile(at url: URL, metricType: String) -> [HistoricalDataPoint] {
-        let stamp = (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate?.timeIntervalSince1970) ?? 0
+        let stamp = exportStamp(for: url)?.date.timeIntervalSince1970 ?? 0
         let key = CacheKey(path: url.path, fileStamp: stamp, metric: metricType)
         exportCacheLock.lock()
         if let cached = exportCache[key] {
@@ -99,7 +109,7 @@ class SessionDataLoader {
             var files: [URL] = []
             files.append(contentsOf: try FileManager.default.contentsOfDirectory(
                 at: documentsPath,
-                includingPropertiesForKeys: [.creationDateKey, .fileSizeKey],
+                includingPropertiesForKeys: [.creationDateKey, .contentModificationDateKey, .fileSizeKey],
                 options: .skipsHiddenFiles
             ))
 
@@ -110,7 +120,7 @@ class SessionDataLoader {
                 if FileManager.default.fileExists(atPath: eventsDir.path) {
                     files.append(contentsOf: try FileManager.default.contentsOfDirectory(
                         at: eventsDir,
-                        includingPropertiesForKeys: [.creationDateKey, .fileSizeKey],
+                        includingPropertiesForKeys: [.creationDateKey, .contentModificationDateKey, .fileSizeKey],
                         options: .skipsHiddenFiles
                     ))
                 }
@@ -121,14 +131,9 @@ class SessionDataLoader {
                 url.pathExtension == "csv" && prefixes.contains { url.lastPathComponent.hasPrefix($0) }
             }
 
-            // Get file info and sort by creation date
             let fileInfos: [ExportFileInfo] = csvFiles.compactMap { url in
-                guard let resourceValues = try? url.resourceValues(forKeys: [.creationDateKey, .fileSizeKey]),
-                      let creationDate = resourceValues.creationDate,
-                      let fileSize = resourceValues.fileSize else {
-                    return nil
-                }
-                return ExportFileInfo(url: url, creationDate: creationDate, fileSize: Int64(fileSize))
+                guard let stamp = exportStamp(for: url) else { return nil }
+                return ExportFileInfo(url: url, creationDate: stamp.date, fileSize: stamp.size)
             }
 
             if fileInfos.isEmpty {
@@ -153,7 +158,7 @@ class SessionDataLoader {
         do {
             let files = try FileManager.default.contentsOfDirectory(
                 at: documentsPath,
-                includingPropertiesForKeys: [.creationDateKey, .fileSizeKey],
+                includingPropertiesForKeys: [.creationDateKey, .contentModificationDateKey, .fileSizeKey],
                 options: .skipsHiddenFiles
             )
             
@@ -164,12 +169,8 @@ class SessionDataLoader {
             }
             
             let fileInfos: [ExportFileInfo] = csvFiles.compactMap { url in
-                guard let resourceValues = try? url.resourceValues(forKeys: [.creationDateKey, .fileSizeKey]),
-                      let creationDate = resourceValues.creationDate,
-                      let fileSize = resourceValues.fileSize else {
-                    return nil
-                }
-                return ExportFileInfo(url: url, creationDate: creationDate, fileSize: Int64(fileSize))
+                guard let stamp = exportStamp(for: url) else { return nil }
+                return ExportFileInfo(url: url, creationDate: stamp.date, fileSize: stamp.size)
             }
             
             return fileInfos.sorted { $0.creationDate > $1.creationDate }

@@ -33,8 +33,8 @@ struct OvernightMorningCardView: View {
                 StateHypnogramView(analysis: result.analysis)
 
                 Text(result.isSimulated
-                    ? "Simulated night. Device-inferred wellness states — not a recorded night. Not AHI."
-                    : "Device-inferred wellness states — not a medical diagnosis. Not AHI.")
+                    ? "Simulated night. Device-inferred wellness states — not a recorded night. Not a sleep-apnea index."
+                    : "Device-inferred wellness states — not a medical diagnosis. Not a sleep-apnea index.")
                     .font(designSystem.typography.captionSmall)
                     .foregroundColor(designSystem.colors.textTertiary)
             } else {

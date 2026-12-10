@@ -74,14 +74,14 @@ class SensorDataProcessor: ObservableObject {
             let name = "oralable_processor_flush_\(Int(Date().timeIntervalSince1970)).csv"
             let url = ApplicationSupportPaths.memoryFlushDirectory.appendingPathComponent(name)
             try ResearchRawDataExport.writeOralableRaw50HzCSV(samples: batch, to: url)
+            clearHistory()
             Task { @MainActor in
                 MemoryFlushStatus.shared.recordFlushSuccess()
             }
             Logger.shared.info("[SensorDataProcessor] Auto-flush: \(batch.count) rows → Application Support/\(name)")
         } catch {
-            Logger.shared.warning("[SensorDataProcessor] Auto-flush failed: \(error.localizedDescription)")
+            Logger.shared.warning("[SensorDataProcessor] Auto-flush failed: \(error.localizedDescription). Ring kept.")
         }
-        clearHistory()
     }
     
     /// Clear the sensor data history

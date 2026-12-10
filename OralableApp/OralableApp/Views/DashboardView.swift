@@ -27,6 +27,7 @@
 
 import SwiftUI
 import Charts
+import OralableCore
 
 // MARK: - LazyView Helper
 struct LazyView<Content: View>: View {
@@ -80,13 +81,16 @@ struct DashboardView: View {
             overnightReport = nil
             return
         }
-        overnightReport = OvernightNightReportBuilder.build(
+        let request = OvernightNightReportBuilder.capture(
             recordingSessionManager: dependencies.recordingSessionManager,
             automaticSessionStart: deviceManager.automaticRecordingSession?.sessionStartTime,
             liveHistory: dependencies.sensorDataProcessor.sensorDataHistory,
             sessionHistoryStore: dependencies.sessionHistoryStore,
             tfiPercent: deviceManagerAdapter.temporalisFatigueIndexPercent
         )
+        Task {
+            overnightReport = await OvernightNightReportBuilder.buildCached(request)
+        }
     }
 
     @ViewBuilder
@@ -98,6 +102,8 @@ struct DashboardView: View {
                     if showAppleHealthSummary, appStateManager.showsOralableClinicalMetrics {
                         appleHealthSummarySection
                     }
+
+                    BeaconNightControls()
 
                     // Error Banner
                     if let error = deviceManager.lastError,
@@ -506,6 +512,16 @@ struct DashboardView: View {
         .designShadow(.small)
     }
 
+    /// `-D961` when the chip id is known, so the wordmark reads MAM-D961.
+    private var podNameSuffix: String {
+        guard let label = connectedPodLabel, label.count > 3 else { return "" }
+        return String(label.dropFirst(3))
+    }
+
+    private var connectedPodLabel: String? {
+        deviceManager.primaryMAMDeviceId().flatMap { DeviceType.podLabel(decimalId: $0) }
+    }
+
     // MARK: - Device Status Indicator (Simplified - matches Devices screen)
     private func deviceStatusIndicator(viewModel: DashboardViewModel) -> some View {
         let persistenceManager = DevicePersistenceManager.shared
@@ -519,7 +535,7 @@ struct DashboardView: View {
                         .fill(viewModel.oralableConnected ? designSystem.colors.success : designSystem.colors.gray400)
                         .frame(width: 10, height: 10)
 
-                    MAMNameText()
+                    MAMNameText(suffix: podNameSuffix)
                         .font(designSystem.typography.bodySmall)
 
                     Spacer()
@@ -529,7 +545,7 @@ struct DashboardView: View {
                         .foregroundColor(viewModel.oralableConnected ? designSystem.colors.success : designSystem.colors.textSecondary)
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("MAM, \(viewModel.oralableConnected ? "Ready" : "Not Connected")")
+                .accessibilityLabel("\(connectedPodLabel ?? "MAM"), \(viewModel.oralableConnected ? "Ready" : "Not Connected")")
             }
 
             // ANR M40 Device - only show if previously paired (not in demo mode)

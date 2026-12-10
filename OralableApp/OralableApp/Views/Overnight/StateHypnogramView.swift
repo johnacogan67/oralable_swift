@@ -82,7 +82,12 @@ struct StateHypnogramView: View {
                     while i < timeline.count {
                         let st = timeline[i].state
                         var j = i + 1
-                        while j < timeline.count && timeline[j].state == st { j += 1 }
+                        while j < timeline.count && timeline[j].state == st {
+                            if timeline[j].elapsedS - timeline[j - 1].elapsedS > OvernightStateClassifier.gapBreakS {
+                                break
+                            }
+                            j += 1
+                        }
                         if let row = laneOrder.firstIndex(of: st) {
                             let x0 = plot.minX + CGFloat((timeline[i].elapsedS - t0) / span) * plot.width
                             let x1 = plot.minX + CGFloat((timeline[j - 1].elapsedS - t0) / span) * plot.width

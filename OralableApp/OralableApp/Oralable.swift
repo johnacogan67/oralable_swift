@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import OralableCore
 
 @main
@@ -109,6 +110,7 @@ struct OralableApp: App {
             LaunchCoordinator()
                 .withDependencies(dependencies)
                 .environmentObject(firstLaunchManager)
+                .preferredColorScheme(.light)
                 .onChange(of: scenePhase) { oldPhase, newPhase in
                     handleScenePhaseChange(from: oldPhase, to: newPhase)
                 }
@@ -144,9 +146,18 @@ struct OralableApp: App {
             } else {
                 deviceManager.cancelAllReconnections()
             }
+            let archiveTask = UIApplication.shared.beginBackgroundTask(withName: "mam-night-archive")
             Task(priority: .utility) {
+                defer {
+                    if archiveTask != .invalid {
+                        UIApplication.shared.endBackgroundTask(archiveTask)
+                    }
+                }
+                SeenSampleLog.shared.flush()
                 deviceManager.automaticRecordingSession?.savePendingEvents()
                 await AutoFlushService.shared.flushNow()
+                let tail = await MainActor.run { sensorDataProcessor.sensorDataHistory }
+                _ = NightArchive.writeHistoryCSV(tail: tail)
                 await waitUntilBleIdleForCloudKitSync(deviceManager: deviceManager)
                 await sharedDataManager.uploadCurrentDataForSharing()
             }
@@ -156,6 +167,10 @@ struct OralableApp: App {
 
         case .active:
             Logger.shared.info("[OralableApp] App becoming active")
+            let tail = sensorDataProcessor.sensorDataHistory
+            Task(priority: .utility) {
+                _ = NightArchive.writeHistoryCSV(tail: tail)
+            }
             deviceManager.backgroundWorker.handleAppEnteredForeground()
             if deviceManager.primaryDeviceReadiness != .ready {
                 deviceManager.attemptAutoReconnect()
