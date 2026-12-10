@@ -146,18 +146,20 @@ struct OralableApp: App {
             } else {
                 deviceManager.cancelAllReconnections()
             }
-            let archiveTask = UIApplication.shared.beginBackgroundTask(withName: "mam-night-archive")
+            // The assertion covers the disk flush only. Holding it across the BLE
+            // wait and CloudKit upload runs past the background budget while a
+            // reconnect is in progress, and iOS then terminates the app.
+            let archiveTask = MamBackgroundTask()
+            archiveTask.begin(name: "mam-night-archive")
             Task(priority: .utility) {
-                defer {
-                    if archiveTask != .invalid {
-                        UIApplication.shared.endBackgroundTask(archiveTask)
-                    }
-                }
+                defer { archiveTask.end() }
                 SeenSampleLog.shared.flush()
                 deviceManager.automaticRecordingSession?.savePendingEvents()
                 await AutoFlushService.shared.flushNow()
                 let tail = await MainActor.run { sensorDataProcessor.sensorDataHistory }
                 _ = NightArchive.writeHistoryCSV(tail: tail)
+            }
+            Task(priority: .utility) {
                 await waitUntilBleIdleForCloudKitSync(deviceManager: deviceManager)
                 await sharedDataManager.uploadCurrentDataForSharing()
             }
@@ -179,6 +181,40 @@ struct OralableApp: App {
         @unknown default:
             break
         }
+    }
+}
+
+/// Ends a `beginBackgroundTask` once. The expiration handler must end the task
+/// on that call, or iOS terminates the process.
+private final class MamBackgroundTask: @unchecked Sendable {
+    private let lock = NSLock()
+    private var id: UIBackgroundTaskIdentifier = .invalid
+    private var ended = false
+
+    func begin(name: String) {
+        let started = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            self?.end()
+        }
+        lock.lock()
+        if ended {
+            lock.unlock()
+            if started != .invalid {
+                UIApplication.shared.endBackgroundTask(started)
+            }
+            return
+        }
+        id = started
+        lock.unlock()
+    }
+
+    func end() {
+        lock.lock()
+        let current = id
+        id = .invalid
+        ended = true
+        lock.unlock()
+        guard current != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(current)
     }
 }
 

@@ -26,11 +26,11 @@ enum NightArchive {
             return FileManager.default.fileExists(atPath: dest.path) ? dest : nil
         }
 
-        let temp = dest.appendingPathComponentSibling(".writing")
+        // Unique temp name. Background and foreground both write this file, and
+        // they used to share one temp path and delete the published CSV first.
+        let temp = dest.deletingLastPathComponent()
+            .appendingPathComponent(".\(UUID().uuidString).\(dest.lastPathComponent).writing")
         do {
-            if FileManager.default.fileExists(atPath: temp.path) {
-                try FileManager.default.removeItem(at: temp)
-            }
             FileManager.default.createFile(atPath: temp.path, contents: nil)
             let handle = try FileHandle(forWritingTo: temp)
             let header = "Timestamp,Device_Type,EMG,PPG_IR,Raw_Ambient_IR,PPG_Red,PPG_Green,Accel_X,Accel_Y,Accel_Z,Temperature,Battery,Heart_Rate\n"
@@ -49,9 +49,10 @@ enum NightArchive {
                 return FileManager.default.fileExists(atPath: dest.path) ? dest : nil
             }
             if FileManager.default.fileExists(atPath: dest.path) {
-                try FileManager.default.removeItem(at: dest)
+                _ = try FileManager.default.replaceItemAt(dest, withItemAt: temp)
+            } else {
+                try FileManager.default.moveItem(at: temp, to: dest)
             }
-            try FileManager.default.moveItem(at: temp, to: dest)
             Logger.shared.info("[NightArchive] Wrote \(rows) one-second rows → \(dest.lastPathComponent)")
             return dest
         } catch {
@@ -198,11 +199,5 @@ enum NightArchive {
             return String(head) + String(rest[zone...])
         }
         return String(head) + "Z"
-    }
-}
-
-private extension URL {
-    func appendingPathComponentSibling(_ suffix: String) -> URL {
-        deletingLastPathComponent().appendingPathComponent(lastPathComponent + suffix)
     }
 }

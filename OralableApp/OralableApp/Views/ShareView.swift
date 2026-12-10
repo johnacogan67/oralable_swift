@@ -147,20 +147,28 @@ struct ShareView: View {
         } header: {
             Text("Night file")
         } footer: {
-            Text("This is the file to send after a night. It is under On My iPhone → MAM Diagnostics → SeenSamples.")
+            Text("Send this after a night. Share joins every seen-sample file from the last 24 hours, so a restart does not drop the earlier hours.")
         }
     }
 
     private func shareSeenSampleFile() {
-        SeenSampleLog.shared.flush()
-        guard let url = SeenSampleLog.shared.fileURL() else {
-            errorMessage = "No seen-sample file yet. Connect the clip and wait for packets."
-            showError = true
-            return
-        }
-        if !SharePresentationSupport.presentShareSheet(items: [url]) {
-            errorMessage = "The share sheet did not open. Tap Share seen-sample file again."
-            showError = true
+        Task { @MainActor in
+            isSharing = true
+            shareProgress = "Preparing..."
+            let url = await Task.detached(priority: .userInitiated) {
+                SeenSampleLog.shared.fileForNightShare()
+            }.value
+            isSharing = false
+            shareProgress = ""
+            guard let url else {
+                errorMessage = "No seen-sample file yet. Connect the clip and wait for packets."
+                showError = true
+                return
+            }
+            if !SharePresentationSupport.presentShareSheet(items: [url]) {
+                errorMessage = "The share sheet did not open. Tap Share seen-sample file again."
+                showError = true
+            }
         }
     }
 
@@ -205,7 +213,7 @@ struct ShareView: View {
             let eventCount = dependencies.dashboardViewModel.currentEventSession?.eventCount ?? 0
             return Text("Export \(eventCount) detected events (fast, small file)")
         case .continuous:
-            return Text("Sends the seen-sample file: every red, infrared, green, and accel sample parsed this launch.")
+            return Text("Sends seen-sample files from the last 24 hours, including hours written before a restart.")
         }
     }
 
@@ -599,12 +607,11 @@ struct ShareView: View {
                         urls.append(pack.edf)
                         urls.append(pack.sidecar)
                     }
+                    if let seen = SeenSampleLog.shared.fileForNightShare() {
+                        urls.append(seen)
+                    }
                     return urls
                 }.value
-                SeenSampleLog.shared.flush()
-                if let seen = SeenSampleLog.shared.fileURL() {
-                    items.append(seen)
-                }
                 if let meta = BeaconNightFiles.latestFileURL() {
                     items.append(meta)
                 }
@@ -870,10 +877,11 @@ struct ShareView: View {
     /// This is O(n) instead of O(n²) for string operations
     /// Only exports columns for metrics that have visible dashboard cards
     private func generateCSVFileOptimized() async -> URL? {
-        // The seen-sample file is the full parse stream. Prefer it over the short RAM ring.
-        SeenSampleLog.shared.flush()
-        if let seen = SeenSampleLog.shared.fileURL() {
-            Logger.shared.info("[ShareView] CSV share from seen-sample file: \(seen.lastPathComponent)")
+        // Join every seen-sample file from the last 24 hours. fileURL() is only this launch.
+        if let seen = await Task.detached(priority: .userInitiated, operation: {
+            SeenSampleLog.shared.fileForNightShare()
+        }).value {
+            Logger.shared.info("[ShareView] CSV share from seen-sample night file: \(seen.lastPathComponent)")
             return seen
         }
 
