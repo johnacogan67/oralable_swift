@@ -68,6 +68,24 @@ struct SharedProfessional: Identifiable {
     let isActive: Bool
 }
 
+// MARK: - Cloud patient id
+
+/// Id written onto public CloudKit rows.
+/// Continue as Guest always sets the literal `guest`, so two phones share one chart.
+enum CloudPatientIdentity {
+    static let sharedGuestID = "guest"
+
+    static func isSharedGuest(_ userID: String?) -> Bool {
+        userID == sharedGuestID
+    }
+
+    /// Nil for a signed-out user and for the shared guest id.
+    static func cloudPatientID(from userID: String?) -> String? {
+        guard let userID, !userID.isEmpty, !isSharedGuest(userID) else { return nil }
+        return userID
+    }
+}
+
 // MARK: - Shared Data Manager
 
 @MainActor
@@ -100,9 +118,9 @@ class SharedDataManager: ObservableObject {
         loadSharedProfessionals()
     }
 
-    // Computed property for backward compatibility
+    /// Apple ID for public CloudKit rows. The guest button is not an account.
     private var userID: String? {
-        return authenticationManager.userID
+        CloudPatientIdentity.cloudPatientID(from: authenticationManager.userID)
     }
 
     // MARK: - Patient Side: Generate Share Code
@@ -114,6 +132,9 @@ class SharedDataManager: ObservableObject {
     }
 
     func createShareInvitation() async throws -> String {
+        if CloudPatientIdentity.isSharedGuest(authenticationManager.userID) {
+            throw ShareError.guestCannotShare
+        }
         guard let patientID = userID else {
             throw ShareError.notAuthenticated
         }
@@ -252,7 +273,11 @@ class SharedDataManager: ObservableObject {
     /// This is called when the Share screen appears or when app goes to background
     func syncSensorDataToCloudKit() async throws {
         guard let patientID = userID else {
-            Logger.shared.warning("[SharedDataManager] Cannot sync - not authenticated")
+            if CloudPatientIdentity.isSharedGuest(authenticationManager.userID) {
+                Logger.shared.warning("[SharedDataManager] Cannot sync - guest mode has no private patient id")
+            } else {
+                Logger.shared.warning("[SharedDataManager] Cannot sync - not authenticated")
+            }
             return
         }
 
@@ -495,6 +520,10 @@ class SharedDataManager: ObservableObject {
 
     /// Upload a completed recording session to CloudKit with full sensor data
     func uploadRecordingSession(_ session: RecordingSession) async throws {
+        if CloudPatientIdentity.isSharedGuest(authenticationManager.userID) {
+            Logger.shared.warning("[SharedDataManager] Cannot upload session - guest mode has no private patient id")
+            throw ShareError.guestCannotShare
+        }
         guard let patientID = userID else {
             Logger.shared.warning("[SharedDataManager] Cannot upload session - not authenticated")
             throw ShareError.notAuthenticated
@@ -685,6 +714,7 @@ class SharedDataManager: ObservableObject {
 
 enum ShareError: LocalizedError {
     case notAuthenticated
+    case guestCannotShare
     case cloudKitError(Error)
     case invalidShareCode
     case shareCodeExpired
@@ -694,6 +724,8 @@ enum ShareError: LocalizedError {
         switch self {
         case .notAuthenticated:
             return "You must be signed in to share data"
+        case .guestCannotShare:
+            return "Sign in with Apple before sharing. Guest mode uses one id for every guest, so clinic charts would mix."
         case .cloudKitError(let error):
             return "Cloud error: \(error.localizedDescription)"
         case .invalidShareCode:
