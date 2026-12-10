@@ -180,6 +180,18 @@ final class PaperAExportTests: XCTestCase {
         XCTAssertFalse(text.contains(",7,8,9,"))
     }
 
+    func testSavedNightStartIsNotPulledBackEighteenHours() {
+        let nightStart = Date().addingTimeInterval(-8 * 3600)
+        let session = RecordingSession(startTime: nightStart, status: .completed)
+        let window = OvernightNightReportBuilder.resolveSessionWindow(
+            currentSession: nil,
+            automaticSessionStart: nil,
+            sessions: [session],
+            liveHistory: []
+        )
+        XCTAssertEqual(window.start.timeIntervalSince1970, nightStart.timeIntervalSince1970, accuracy: 0.001)
+    }
+
     func testPaperACuesMatchTheNovemberScript() {
         XCTAssertEqual(PaperACues.sessionDurationSeconds, 300)
         XCTAssertEqual(PaperACues.cue(at: 60).text, "FIVE sync taps — firm, rhythmic taps on housing")
