@@ -25,7 +25,9 @@ struct FlushCSVRow: Sendable {
 }
 
 enum FlushTimestamp {
-    /// `2026-12-08T21:27:05.509Z`. UTC. No formatter.
+    /// `2026-12-08T21:27:05.509Z` or `2026-12-08T21:27:05.509+11:00`. No formatter.
+    /// The numeric zone is applied. Treating the clock digits as UTC drops the night
+    /// from the morning report for anyone not on UTC.
     static func parse(_ text: Substring) -> Date? {
         let bytes = Array(text.utf8)
         guard bytes.count >= 19 else { return nil }
@@ -67,14 +69,41 @@ enum FlushTimestamp {
                 index += 1
             }
         }
-        if index < bytes.count {
-            let mark = bytes[index]
-            if mark != 90 && mark != 43 && mark != 45 { return nil }
-        }
+        let offset = zoneOffsetSeconds(bytes, index: index)
+        guard let offset else { return nil }
         return Date(timeIntervalSince1970: unixSeconds(
             year: year, month: month, day: day,
             hour: hour, minute: minute, second: second, millis: millis
-        ))
+        ) - Double(offset))
+    }
+
+    /// Seconds to subtract from the civil clock. `Z` is 0. `+11:00` is 39600.
+    /// Nil when the suffix is not a zone.
+    private static func zoneOffsetSeconds(_ bytes: [UInt8], index: Int) -> Int? {
+        func number(_ start: Int, _ count: Int) -> Int? {
+            var value = 0
+            for offset in 0..<count {
+                let digit = Int(bytes[start + offset]) - 48
+                if digit < 0 || digit > 9 { return nil }
+                value = value * 10 + digit
+            }
+            return value
+        }
+        if index >= bytes.count { return 0 }
+        let mark = bytes[index]
+        if mark == 90 || mark == 122 { return 0 }
+        guard mark == 43 || mark == 45 else { return nil }
+        let sign = mark == 43 ? 1 : -1
+        var cursor = index + 1
+        guard cursor + 1 < bytes.count, let hours = number(cursor, 2), hours <= 14 else { return nil }
+        cursor += 2
+        if cursor < bytes.count, bytes[cursor] == 58 { cursor += 1 }
+        var minutes = 0
+        if cursor < bytes.count, bytes[cursor] >= 48, bytes[cursor] <= 57 {
+            guard cursor + 1 < bytes.count, let parsed = number(cursor, 2), parsed < 60 else { return nil }
+            minutes = parsed
+        }
+        return sign * (hours * 3600 + minutes * 60)
     }
 
     /// Howard Hinnant civil-to-days, then seconds since 1970-01-01 UTC.
