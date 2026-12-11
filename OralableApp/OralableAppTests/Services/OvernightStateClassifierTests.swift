@@ -27,6 +27,42 @@ final class OvernightStateClassifierTests: XCTestCase {
         XCTAssertEqual(rows[0].time.timeIntervalSince1970, expected?.timeIntervalSince1970 ?? -2, accuracy: 0.001)
     }
 
+    func testFlushTimestampHonorsNumericOffsets() {
+        // 2026-12-08 10:27:05.509 UTC. The flush writer emits the phone's zone, not Z.
+        let utc = Date(timeIntervalSince1970: 1_796_725_625.509)
+        let plus = FlushTimestamp.parse(Substring("2026-12-08T21:27:05.509+11:00"))
+        let minus = FlushTimestamp.parse(Substring("2026-12-08T05:27:05.509-05:00"))
+        let compact = FlushTimestamp.parse(Substring("2026-12-08T21:27:05.509+1100"))
+        let zulu = FlushTimestamp.parse(Substring("2026-12-08T10:27:05.509Z"))
+        XCTAssertEqual(plus?.timeIntervalSince1970 ?? -1, utc.timeIntervalSince1970, accuracy: 0.001)
+        XCTAssertEqual(minus?.timeIntervalSince1970 ?? -1, utc.timeIntervalSince1970, accuracy: 0.001)
+        XCTAssertEqual(compact?.timeIntervalSince1970 ?? -1, utc.timeIntervalSince1970, accuracy: 0.001)
+        XCTAssertEqual(zulu?.timeIntervalSince1970 ?? -1, utc.timeIntervalSince1970, accuracy: 0.001)
+    }
+
+    func testResearchCSVOffsetStaysInsideTheRealWindow() {
+        let instant = Date(timeIntervalSince1970: 1_796_725_625.509)
+        let csv = """
+        device_type,iso8601_timestamp,red,ir,ambient_ir_raw,green,accel_x,accel_y,accel_z,temp_celsius,battery_percent,heart_rate_bpm,spo2_percent,is_manual_override
+        oralable,2026-12-08T21:27:05.509+11:00,1000,200000,200000,800,0,0,16384,36.5,90,72,98,0
+        """
+        let kept = NightReportSampleLoader.parseResearchCSV(
+            content: csv,
+            start: instant.addingTimeInterval(-1),
+            end: instant.addingTimeInterval(1)
+        )
+        XCTAssertEqual(kept.count, 1)
+        XCTAssertEqual(kept[0].spo2, 98, accuracy: 0.1)
+        XCTAssertEqual(kept[0].timestamp.timeIntervalSince1970, instant.timeIntervalSince1970, accuracy: 0.001)
+
+        let shifted = NightReportSampleLoader.parseResearchCSV(
+            content: csv,
+            start: instant.addingTimeInterval(11 * 3600 - 1),
+            end: instant.addingTimeInterval(11 * 3600 + 1)
+        )
+        XCTAssertEqual(shifted.count, 0)
+    }
+
     func testClassifyTonicPhasicRescueRecovery() {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         var samples: [NightReportSample] = []
