@@ -123,6 +123,36 @@ actor FlushCSVCache {
         return Array(all[lower..<upper])
     }
 
+    /// Rows from flush files written during this session, in file order.
+    /// The filename is the unix second of the write. Parsed CSV clocks are not used:
+    /// a file from a previous night stays on disk, and sorting on a shifted clock
+    /// would pull that night into this EDF.
+    func rowsFromFilesOverlapping(from start: Date, through end: Date) async -> [FlushCSVRow] {
+        await Task.detached(priority: .userInitiated) {
+            Self.readOverlapping(from: start, through: end)
+        }.value
+    }
+
+    /// Ring is 10_000 samples. At 50 Hz that is 200 s of capture before the file is written.
+    static let flushCaptureLookback: TimeInterval = 210
+
+    static func flushWrittenAt(_ url: URL) -> Date? {
+        let stem = url.deletingPathExtension().lastPathComponent
+        let prefix = "oralable_processor_flush_"
+        guard stem.hasPrefix(prefix) else { return nil }
+        guard let seconds = TimeInterval(stem.dropFirst(prefix.count)) else { return nil }
+        return Date(timeIntervalSince1970: seconds)
+    }
+
+    /// True when the file's capture interval meets `[start - 2s, end + 2s]`.
+    static func flushFileOverlaps(_ url: URL, from start: Date, through end: Date) -> Bool {
+        guard let written = flushWrittenAt(url) else { return false }
+        let earliest = written.addingTimeInterval(-flushCaptureLookback)
+        let windowStart = start.addingTimeInterval(-2)
+        let windowEnd = end.addingTimeInterval(2)
+        return earliest <= windowEnd && written >= windowStart
+    }
+
     /// Test hook. Does not touch the on-disk cache.
     static func parse(text: String) -> [FlushCSVRow] {
         parseLines(text.split(whereSeparator: \.isNewline))
@@ -165,22 +195,38 @@ actor FlushCSVCache {
             .joined(separator: "|")
     }
 
-    private static func readDirectory() -> [FlushCSVRow] {
+    private static func processorFlushURLs() -> [URL] {
         let dir = ApplicationSupportPaths.memoryFlushDirectory
-        let urls = ((try? FileManager.default.contentsOfDirectory(
+        return ((try? FileManager.default.contentsOfDirectory(
             at: dir,
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
         )) ?? [])
             .filter { $0.lastPathComponent.hasPrefix("oralable_processor_flush_") && $0.pathExtension == "csv" }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    private static func loadRows(urls: [URL]) -> [FlushCSVRow] {
         var rows: [FlushCSVRow] = []
         for url in urls {
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
             rows.append(contentsOf: parseLines(text.split(whereSeparator: \.isNewline)))
         }
+        return rows
+    }
+
+    private static func readDirectory() -> [FlushCSVRow] {
+        let urls = processorFlushURLs().sorted { $0.lastPathComponent < $1.lastPathComponent }
+        var rows = loadRows(urls: urls)
         rows.sort { $0.time < $1.time }
         return dedupe(rows)
+    }
+
+    /// File-name order. Do not sort on the parsed timestamp.
+    private static func readOverlapping(from start: Date, through end: Date) -> [FlushCSVRow] {
+        let urls = processorFlushURLs()
+            .filter { flushFileOverlaps($0, from: start, through: end) }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        return dedupe(loadRows(urls: urls))
     }
 
     private static func parseLines(_ lines: [Substring]) -> [FlushCSVRow] {
