@@ -142,6 +142,28 @@ final class PaperAExportTests: XCTestCase {
         try? FileManager.default.removeItem(at: side)
     }
 
+    func testNightPackIgnoresFlushFilesFromThePreviousNight() {
+        let start = Date(timeIntervalSince1970: 1_700_100_000)
+        let end = start.addingTimeInterval(8 * 3600)
+        func file(_ written: Date) -> URL {
+            URL(fileURLWithPath: "/tmp/oralable_processor_flush_\(Int(written.timeIntervalSince1970)).csv")
+        }
+        let previousNight = file(start.addingTimeInterval(-16 * 3600))
+        let during = file(start.addingTimeInterval(3600))
+        let ringBeforeStart = file(start.addingTimeInterval(-100))
+        let tooEarly = file(start.addingTimeInterval(-400))
+        XCTAssertFalse(FlushCSVCache.flushFileOverlaps(previousNight, from: start, through: end))
+        XCTAssertTrue(FlushCSVCache.flushFileOverlaps(during, from: start, through: end))
+        XCTAssertTrue(FlushCSVCache.flushFileOverlaps(ringBeforeStart, from: start, through: end))
+        XCTAssertFalse(FlushCSVCache.flushFileOverlaps(tooEarly, from: start, through: end))
+        XCTAssertFalse(PaperARawExport.nightWindowContains(start.addingTimeInterval(-16 * 3600), from: start, through: end))
+        XCTAssertTrue(PaperARawExport.nightWindowContains(start, from: start, through: end))
+        XCTAssertTrue(PaperARawExport.nightWindowContains(start.addingTimeInterval(-2), from: start, through: end))
+        XCTAssertFalse(PaperARawExport.nightWindowContains(start.addingTimeInterval(-3), from: start, through: end))
+        XCTAssertTrue(PaperARawExport.nightWindowContains(end.addingTimeInterval(2), from: start, through: end))
+        XCTAssertFalse(PaperARawExport.nightWindowContains(end.addingTimeInterval(3), from: start, through: end))
+    }
+
     func testPaperACuesMatchTheNovemberScript() {
         XCTAssertEqual(PaperACues.sessionDurationSeconds, 300)
         XCTAssertEqual(PaperACues.cue(at: 60).text, "FIVE sync taps — firm, rhythmic taps on housing")

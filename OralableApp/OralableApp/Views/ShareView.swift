@@ -595,7 +595,11 @@ struct ShareView: View {
                         includeEventCSV: includeEvents,
                         nightSamples: samples
                     )
-                    if let pack = await PaperARawExport.writeNightPack(tail: tail) {
+                    if let pack = await PaperARawExport.writeNightPack(
+                        tail: tail,
+                        from: built.window.start,
+                        through: built.window.end
+                    ) {
                         urls.append(pack.edf)
                         urls.append(pack.sidecar)
                     }

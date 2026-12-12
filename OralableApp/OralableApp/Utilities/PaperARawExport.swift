@@ -29,10 +29,11 @@ enum PaperARawExport {
         var gap: Int?
     }
 
-    /// Night share. Nil when the flush files plus the live ring hold under one second.
-    /// Uses the flush cache, so a Share that already loaded the night does not parse the CSVs again.
-    static func writeNightPack(tail: [SensorData]) async -> Pack? {
-        var rows = await FlushCSVCache.shared.allRows().map { sample in
+    /// Night share. Nil when this session's flush files plus the live ring hold under one second.
+    /// Only files written during `[start, end]` are packed. Older flush files stay on disk
+    /// and must not become samples in this EDF.
+    static func writeNightPack(tail: [SensorData], from start: Date, through end: Date) async -> Pack? {
+        var rows = await FlushCSVCache.shared.rowsFromFilesOverlapping(from: start, through: end).map { sample in
             Row(
                 time: sample.time,
                 red: sample.red.isFinite ? sample.red : 0,
@@ -45,10 +46,11 @@ enum PaperARawExport {
                 gap: sample.gap
             )
         }
-        // Flush CSVs survive a restart. If they are short, rebuild from the seen-sample files.
+        // Flush CSVs survive a restart. If this session's files are short, use seen samples from the same window.
         if rows.count < Int(EDFExportSpec.sampleRateHz) {
-            rows.append(contentsOf: SeenSampleArchive.loadAlignedSamples().map { sample in
-                Row(
+            rows.append(contentsOf: SeenSampleArchive.loadAlignedSamples().compactMap { sample -> Row? in
+                guard nightWindowContains(sample.time, from: start, through: end) else { return nil }
+                return Row(
                     time: sample.time,
                     red: sample.red,
                     ir: sample.ir,
@@ -61,7 +63,9 @@ enum PaperARawExport {
                 )
             })
         }
-        rows.append(contentsOf: tail.filter { $0.deviceType == .oralable }.map { sample in
+        rows.append(contentsOf: tail.filter {
+            $0.deviceType == .oralable && nightWindowContains($0.timestamp, from: start, through: end)
+        }.map { sample in
             Row(
                 time: sample.timestamp,
                 red: Double(sample.ppg.red),
@@ -74,7 +78,7 @@ enum PaperARawExport {
                 gap: sample.ppgPacketGap
             )
         })
-        rows.sort { $0.time < $1.time }
+        // Keep file order. Do not sort on the parsed flush clock.
         rows = dedupe(rows)
         guard rows.count >= Int(EDFExportSpec.sampleRateHz) else { return nil }
 
@@ -147,12 +151,22 @@ enum PaperARawExport {
         try data.write(to: url, options: .atomic)
     }
 
+    /// Same pad the morning PDF uses around the session window.
+    static func nightWindowContains(_ time: Date, from start: Date, through end: Date) -> Bool {
+        time >= start.addingTimeInterval(-2) && time <= end.addingTimeInterval(2)
+    }
+
     private static func dedupe(_ rows: [Row]) -> [Row] {
         var out: [Row] = []
         out.reserveCapacity(rows.count)
         var last: Date?
         for row in rows {
-            if let last, row.time.timeIntervalSince(last) < 0.005 { continue }
+            if let last {
+                let delta = row.time.timeIntervalSince(last)
+                // Only collapse a forward duplicate. A later row with an earlier
+                // clock is the live tail, not a second copy of the previous sample.
+                if delta >= 0, delta < 0.005 { continue }
+            }
             out.append(row)
             last = row.time
         }
