@@ -568,6 +568,10 @@ struct ShareView: View {
             }
             overnightReport = built
             isPreparingNight = false
+            let checkInMatch = BeaconNightFiles.matching(
+                nightStart: built.window.start,
+                nightEnd: built.window.end
+            )
             let payload = ClinicalReportPayload(
                 patient: .loadFromUserDefaults(),
                 patientName: patientName,
@@ -583,7 +587,7 @@ struct ShareView: View {
                 firmwareVersion: firmware,
                 deviceId: deviceId,
                 heartSummary: built.heartSummaryLine,
-                morningCheckIn: BeaconNightFiles.latest()
+                morningCheckIn: checkInMatch?.checkIn
             )
             let samples = built.samples
             let includeEvents = built.analysis != nil
@@ -605,7 +609,7 @@ struct ShareView: View {
                 if let seen = SeenSampleLog.shared.fileURL() {
                     items.append(seen)
                 }
-                if let meta = BeaconNightFiles.latestFileURL() {
+                if let meta = checkInMatch?.fileURL {
                     items.append(meta)
                 }
                 let note: String?

@@ -12,6 +12,11 @@ import OralableCore
 
 enum NightArchive {
 
+    /// Flush files stay on disk. The history CSV is the latest night, not every earlier night.
+    static let latestNightSpan: TimeInterval = 18 * 3600
+    /// The file name is the write time. The ring inside it is about 200 seconds.
+    static let flushBatchLookback: TimeInterval = 210
+
     /// Documents CSV in the History column layout. One row per second.
     /// Returns nil when there is nothing to write and no earlier file.
     @discardableResult
@@ -20,7 +25,9 @@ enum NightArchive {
         let dest = destinationURL()
         let hasTail = !tail.isEmpty
         if !force, !hasTail, let destDate = modified(dest), let newest = sources.compactMap(modified).max(), destDate >= newest {
-            return dest
+            if !archivePredatesSelectedFlushes(archive: dest, flushFiles: sources) {
+                return dest
+            }
         }
         guard !sources.isEmpty || hasTail else {
             return FileManager.default.fileExists(atPath: dest.path) ? dest : nil
@@ -72,11 +79,53 @@ enum NightArchive {
         )) ?? []
         let processor = urls
             .filter { $0.lastPathComponent.hasPrefix("oralable_processor_flush_") && $0.pathExtension == "csv" }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
-        if !processor.isEmpty { return processor }
-        return urls
+        if !processor.isEmpty { return selectLatestNightFiles(processor) }
+        let unified = urls
             .filter { $0.lastPathComponent.hasPrefix("oralable_unified_flush_") && $0.pathExtension == "csv" }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        return selectLatestNightFiles(unified)
+    }
+
+    /// Keep flush files written within `latestNightSpan` of the newest file, plus one ring of lookback.
+    static func selectLatestNightFiles(
+        _ urls: [URL],
+        span: TimeInterval = latestNightSpan,
+        lookback: TimeInterval = flushBatchLookback
+    ) -> [URL] {
+        let stamped = urls.compactMap { url -> (URL, Date)? in
+            guard let written = flushWrittenAt(url) else { return nil }
+            return (url, written)
+        }
+        guard let newest = stamped.map(\.1).max() else { return [] }
+        let earliest = newest.addingTimeInterval(-(span + lookback))
+        return stamped
+            .filter { $0.1 >= earliest }
+            .sorted { $0.0.lastPathComponent < $1.0.lastPathComponent }
+            .map(\.0)
+    }
+
+    static func flushWrittenAt(_ url: URL) -> Date? {
+        let stem = url.deletingPathExtension().lastPathComponent
+        guard let marker = stem.range(of: "flush_") else { return nil }
+        guard let unix = TimeInterval(String(stem[marker.upperBound...])), unix > 1_000_000_000 else { return nil }
+        return Date(timeIntervalSince1970: unix)
+    }
+
+    /// True when the Documents CSV still starts on a night the selected flush files do not cover.
+    static func archivePredatesSelectedFlushes(archive: URL, flushFiles: [URL]) -> Bool {
+        guard let earliest = flushFiles.compactMap(flushWrittenAt).min() else { return false }
+        guard let first = firstDataTimestamp(archive) else { return false }
+        return first < earliest.addingTimeInterval(-(flushBatchLookback + 5))
+    }
+
+    private static func firstDataTimestamp(_ url: URL) -> Date? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 4_096),
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        var lines = text.split(whereSeparator: \.isNewline).makeIterator()
+        guard lines.next() != nil, let row = lines.next() else { return nil }
+        let timestamp = row.split(separator: ",", omittingEmptySubsequences: false).first ?? ""
+        return FlushTimestamp.parse(timestamp)
     }
 
     private static func destinationURL() -> URL {
