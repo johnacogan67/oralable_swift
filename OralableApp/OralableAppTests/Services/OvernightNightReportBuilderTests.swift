@@ -31,6 +31,27 @@ final class OvernightNightReportBuilderTests: XCTestCase {
         XCTAssertFalse(result.isEvaluable)
     }
 
+    func testFinishNightKeepsThePersistedAutomaticStart() {
+        let nightStart = Date().addingTimeInterval(-8 * 3600)
+        let start = OvernightNightReportBuilder.reportAutomaticStart(live: nil, persisted: nightStart)
+        XCTAssertEqual(start?.timeIntervalSince1970 ?? -1, nightStart.timeIntervalSince1970, accuracy: 0.001)
+
+        let window = OvernightNightReportBuilder.resolveSessionWindow(
+            currentSession: nil,
+            automaticSessionStart: start,
+            sessions: [],
+            liveHistory: []
+        )
+        XCTAssertEqual(window.start.timeIntervalSince1970, nightStart.timeIntervalSince1970, accuracy: 0.001)
+    }
+
+    func testRelaunchKeepsTheEarlierPersistedNightStart() {
+        let nightStart = Date().addingTimeInterval(-5 * 3600)
+        let relaunchStart = Date().addingTimeInterval(-60)
+        let start = OvernightNightReportBuilder.reportAutomaticStart(live: relaunchStart, persisted: nightStart)
+        XCTAssertEqual(start?.timeIntervalSince1970 ?? -1, nightStart.timeIntervalSince1970, accuracy: 0.001)
+    }
+
     func testEvaluableWearRequiresOneHour() {
         XCTAssertEqual(OvernightNightReportBuilder.evaluableWearSeconds, 1 * 3600)
         XCTAssertEqual(OvernightNightReportBuilder.beaconFeasibleWearSeconds, 4 * 3600)

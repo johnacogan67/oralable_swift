@@ -134,6 +134,21 @@ enum OvernightNightReportBuilder {
         return SessionWindow(start: start, end: end, sessionFileURL: file)
     }
 
+    /// Live automatic start is lost on Finish Night (`endSession` clears it) and
+    /// replaced on relaunch. Keep the earlier persisted start for the same night.
+    static func reportAutomaticStart(live: Date?, persisted: Date?) -> Date? {
+        switch (live, persisted) {
+        case let (live?, persisted?):
+            return min(live, persisted)
+        case let (live?, nil):
+            return live
+        case let (nil, persisted?):
+            return persisted
+        case (nil, nil):
+            return nil
+        }
+    }
+
     struct Request: Sendable {
         var window: SessionWindow
         var liveHistory: [SensorData]

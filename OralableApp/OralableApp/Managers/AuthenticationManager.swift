@@ -214,6 +214,8 @@ final class AuthenticationManager: ObservableObject {
         defaults.removeObject(forKey: "hasCompletedOnboarding")
         defaults.removeObject(forKey: "sessionCount")
         defaults.removeObject(forKey: "totalSleepHours")
+        defaults.removeObject(forKey: "mam.lastAutomaticSessionStart")
+        defaults.removeObject(forKey: "mam.lastAutomaticSessionClosed")
 
         // Feature flags (reset to defaults)
         defaults.removeObject(forKey: "feature.dashboard.showMovement")
