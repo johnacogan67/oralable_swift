@@ -518,7 +518,7 @@ struct ShareView: View {
     private func nightRequest() -> OvernightNightReportBuilder.Request {
         OvernightNightReportBuilder.capture(
             recordingSessionManager: dependencies.recordingSessionManager,
-            automaticSessionStart: dependencies.deviceManager.automaticRecordingSession?.sessionStartTime,
+            automaticSessionStart: dependencies.deviceManager.reportAutomaticSessionStart(),
             liveHistory: sensorDataProcessor.sensorDataHistory,
             sessionHistoryStore: dependencies.sessionHistoryStore,
             tfiPercent: dependencies.deviceManagerAdapter.temporalisFatigueIndexPercent

@@ -159,7 +159,7 @@ struct BeaconNightControls: View {
             sleepRestfulness: sleepRestfulness,
             savedAt: Date()
         )
-        let sessionStart = deviceManager.automaticRecordingSession?.sessionStartTime
+        let sessionStart = deviceManager.reportAutomaticSessionStart()
         do {
             let pod = deviceManager.primaryMAMDeviceId().flatMap { DeviceType.podLabel(decimalId: $0) }
             let url = try BeaconNightFiles.save(checkIn, sessionStart: sessionStart, podName: pod)

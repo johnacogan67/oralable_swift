@@ -105,7 +105,7 @@ struct SimplifiedDashboardView: View {
         }
         let request = OvernightNightReportBuilder.capture(
             recordingSessionManager: dependencies.recordingSessionManager,
-            automaticSessionStart: deviceManager.automaticRecordingSession?.sessionStartTime,
+            automaticSessionStart: deviceManager.reportAutomaticSessionStart(),
             liveHistory: dependencies.sensorDataProcessor.sensorDataHistory,
             sessionHistoryStore: dependencies.sessionHistoryStore,
             tfiPercent: deviceManagerAdapter.temporalisFatigueIndexPercent

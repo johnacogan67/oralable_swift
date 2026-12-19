@@ -292,6 +292,7 @@ class DeviceManager: ObservableObject {
             Logger.shared.info("[DeviceManager] Automatic recording session started")
             NRFConnectBLELogger.shared.throttleHighRateNotifications = false
             self?.backgroundWorker.setUnlimitedReconnectActive(true)
+            self?.noteAutomaticSessionStarted()
             SleepSoundMonitor.shared.sessionDidStart()
         }
 
@@ -299,6 +300,7 @@ class DeviceManager: ObservableObject {
             Logger.shared.info("[DeviceManager] Automatic recording session stopped with \(eventCount) events")
             NRFConnectBLELogger.shared.throttleHighRateNotifications = true
             self?.backgroundWorker.setUnlimitedReconnectActive(false)
+            self?.noteAutomaticSessionStopped()
             SleepSoundMonitor.shared.sessionDidStop()
         }
 
@@ -799,6 +801,44 @@ class DeviceManager: ObservableObject {
     /// Copy the shared gate into published state. Setup Mode reads the same gate.
     func publishBeaconCouple() {
         beaconCoupleRaw = beaconSeatGate.state?.rawValue
+    }
+
+    /// Start the morning report still needs after Finish Night clears the live clock.
+    func reportAutomaticSessionStart() -> Date? {
+        OvernightNightReportBuilder.reportAutomaticStart(
+            live: automaticRecordingSession?.sessionStartTime,
+            persisted: persistedAutomaticSessionStart()
+        )
+    }
+
+    private static let automaticSessionStartKey = "mam.lastAutomaticSessionStart"
+    private static let automaticSessionClosedKey = "mam.lastAutomaticSessionClosed"
+    /// Same span as the no-session lookback. A later start inside this window is the same night.
+    private static let automaticSessionContinuationSeconds: TimeInterval = 18 * 3600
+
+    private func persistedAutomaticSessionStart() -> Date? {
+        let stamp = UserDefaults.standard.double(forKey: Self.automaticSessionStartKey)
+        guard stamp > 0 else { return nil }
+        return Date(timeIntervalSince1970: stamp)
+    }
+
+    /// Keep the first start of an open night. A relaunch starts a new in-memory
+    /// session, and Finish Night clears the live start before Share reads it.
+    private func noteAutomaticSessionStarted() {
+        let now = automaticRecordingSession?.sessionStartTime ?? Date()
+        let closed = UserDefaults.standard.bool(forKey: Self.automaticSessionClosedKey)
+        let persisted = persistedAutomaticSessionStart()
+        let stale = persisted.map { now.timeIntervalSince($0) > Self.automaticSessionContinuationSeconds } ?? true
+        if closed || persisted == nil || stale {
+            UserDefaults.standard.set(now.timeIntervalSince1970, forKey: Self.automaticSessionStartKey)
+        }
+        UserDefaults.standard.set(false, forKey: Self.automaticSessionClosedKey)
+    }
+
+    private func noteAutomaticSessionStopped() {
+        // `endSession` clears the live start before this callback. The start
+        // written at session open stays so the morning report can still find it.
+        UserDefaults.standard.set(true, forKey: Self.automaticSessionClosedKey)
     }
 
     /// Worn on temple for on-body capture (overnight or structured session).
