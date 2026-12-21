@@ -102,6 +102,10 @@ extension OralableDevice {
         accelPacketsLost = 0
         lastPPGFrameCounter = nil
         lastAccelFrameCounter = nil
+        lastPPGPacketEndTime = nil
+        lastPPGWallTime = nil
+        lastAccelPacketEndTime = nil
+        lastAccelWallTime = nil
     }
 
     /// Get comprehensive sample rate statistics

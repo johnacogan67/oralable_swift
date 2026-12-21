@@ -20,6 +20,60 @@ extension OralableDevice {
     private var temperatureDebugLogInterval: TimeInterval { 15.0 }
     private var temperatureDebugChangeThresholdCelsius: Double { 0.5 }
 
+    /// Place a packet on the sample clock when CoreBluetooth delivers several notifies together.
+    /// The parser stamps every sample from `Date()` at parse time. Two 20-sample packets parsed
+    /// a millisecond apart then occupy the same 400 ms window, and the history batch keeps one row
+    /// per millisecond.
+    static func resolvedPacketEndTime(
+        wallTime: Date,
+        sampleCount: Int,
+        sampleInterval: TimeInterval,
+        frameCounter: UInt32,
+        lastFrame: UInt32?,
+        lastPacketEnd: Date?,
+        lastWallTime: Date?
+    ) -> Date {
+        guard sampleCount > 0,
+              let lastFrame,
+              let lastPacketEnd,
+              let lastWallTime,
+              frameCounter > lastFrame else {
+            return wallTime
+        }
+        let frameDelta = frameCounter - lastFrame
+        let expectedInterval = Double(frameDelta) * Double(sampleCount) * sampleInterval
+        let wallInterval = wallTime.timeIntervalSince(lastWallTime)
+        if wallInterval < expectedInterval * 0.5 {
+            return lastPacketEnd.addingTimeInterval(expectedInterval)
+        }
+        return wallTime
+    }
+
+    static func retimedPPGSamples(_ samples: [PPGData], packetEnd: Date) -> [PPGData] {
+        let interval = OralableCore.BLEDataParser.ppgSampleInterval
+        return samples.enumerated().map { index, sample in
+            let offset = Double(samples.count - 1 - index) * interval
+            return PPGData(
+                red: sample.red,
+                ir: sample.ir,
+                green: sample.green,
+                timestamp: packetEnd.addingTimeInterval(-offset)
+            )
+        }
+    }
+
+    static func retimedAccelSamples(_ samples: [AccelerometerData], packetEnd: Date) -> [AccelerometerData] {
+        let interval = OralableCore.BLEDataParser.accelSampleInterval
+        return samples.enumerated().map { index, sample in
+            let offset = Double(samples.count - 1 - index) * interval
+            return AccelerometerData(
+                x: sample.x,
+                y: sample.y,
+                z: sample.z,
+                timestamp: packetEnd.addingTimeInterval(-offset)
+            )
+        }
+    }
 
     // MARK: - PPG Data Parsing
 
@@ -50,7 +104,18 @@ extension OralableDevice {
         }
 
         let frameCounter = result.frameCounter
-        let samples = result.samples
+        let packetEnd = Self.resolvedPacketEndTime(
+            wallTime: notificationTime,
+            sampleCount: result.samples.count,
+            sampleInterval: OralableCore.BLEDataParser.ppgSampleInterval,
+            frameCounter: frameCounter,
+            lastFrame: lastPPGFrameCounter,
+            lastPacketEnd: lastPPGPacketEndTime,
+            lastWallTime: lastPPGWallTime
+        )
+        lastPPGPacketEndTime = packetEnd
+        lastPPGWallTime = notificationTime
+        let samples = Self.retimedPPGSamples(result.samples, packetEnd: packetEnd)
 
         // Packets skipped before this notify. A backwards counter (including a reset to 0) is -1.
         var packetGap = 0
@@ -151,7 +216,18 @@ extension OralableDevice {
         }
 
         let frameCounter = result.frameCounter
-        let samples = result.samples
+        let packetEnd = Self.resolvedPacketEndTime(
+            wallTime: notificationTime,
+            sampleCount: result.samples.count,
+            sampleInterval: OralableCore.BLEDataParser.accelSampleInterval,
+            frameCounter: frameCounter,
+            lastFrame: lastAccelFrameCounter,
+            lastPacketEnd: lastAccelPacketEndTime,
+            lastWallTime: lastAccelWallTime
+        )
+        lastAccelPacketEndTime = packetEnd
+        lastAccelWallTime = notificationTime
+        let samples = Self.retimedAccelSamples(result.samples, packetEnd: packetEnd)
 
         // Track frame counter for packet loss detection
         var packetGap = 0

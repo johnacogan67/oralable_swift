@@ -421,8 +421,11 @@ final class DeviceManagerAdapter: ObservableObject, BLEManagerProtocol {
 
     /// One PPG sample is one timestamp. A notify frame holds 20 samples that share `frameNumber`.
     /// Keying the bucket on that counter collapsed a packet to one row.
+    /// The frame stays in the key so two packets that still share a millisecond do not merge.
     nonisolated static func ppgSampleKey(_ reading: SensorReading) -> Int64 {
-        Int64((reading.timestamp.timeIntervalSinceReferenceDate * 1000.0).rounded())
+        let millisecond = Int64((reading.timestamp.timeIntervalSinceReferenceDate * 1000.0).rounded())
+        let frame = Int64(reading.frameNumber ?? 0)
+        return (frame << 42) ^ millisecond
     }
 
     /// Aligns PPG triplets deterministically by sample time.
