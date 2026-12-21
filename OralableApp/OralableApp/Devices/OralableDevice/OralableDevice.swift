@@ -159,6 +159,11 @@ class OralableDevice: NSObject, BLEDeviceProtocol {
     var lastAccelFrameCounter: UInt32?
     var ppgPacketsLost: Int = 0
     var accelPacketsLost: Int = 0
+    /// Sample-clock end of the last PPG packet. Used when notifies arrive in a burst.
+    var lastPPGPacketEndTime: Date?
+    var lastPPGWallTime: Date?
+    var lastAccelPacketEndTime: Date?
+    var lastAccelWallTime: Date?
 
     // MARK: - Statistics
 
@@ -228,6 +233,10 @@ class OralableDevice: NSObject, BLEDeviceProtocol {
         deviceIdValue = nil
         lastPPGFrameCounter = nil
         lastAccelFrameCounter = nil
+        lastPPGPacketEndTime = nil
+        lastPPGWallTime = nil
+        lastAccelPacketEndTime = nil
+        lastAccelWallTime = nil
         ppgPacketsLost = 0
         accelPacketsLost = 0
         sampleRateStats.reset()
